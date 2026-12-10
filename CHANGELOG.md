@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.12
+
+- Fixed workspace recovery after restarting CatView. Open folders, document tabs, and the selected document are remembered while you work.
+- When there is no usable saved workspace, CatView opens the most recent folder that is still available. Unsaved document content is not stored in the session.
+
 ## 0.1.11
 
 - Migrated the native interface to MyGo 1.0 beta 10. The file tree, tabs, editor, previews, and translation controls remain in CatView.

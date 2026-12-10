@@ -47,7 +47,7 @@ Text and source-code files are editable immediately and remain editable after sa
 
 Reading mode checks the current file for external changes about once per second and reloads it; other tabs are checked after switching. Automatic reload pauses for unsaved changes and while explicitly editing Markdown or HTML; saving still checks for external conflicts. Reloading HTML, PDF and similar previews may reset the reading position.
 
-Normal quit saves open folders and tabs for the next launch without an explicit file argument. Unsaved edits still use save/discard prompts. The Dock menu includes recent items. Window positions and crash recovery are not restored.
+CatView remembers open folders and tabs as you work and restores them when launched without a specific file or folder. If the saved workspace is unavailable, it opens the most recent available folder. Only paths are saved; unsaved edits still use save/discard prompts and are not recovered after a crash. The Dock menu includes recent items.
 
 Choose separate reading and code fonts in **Settings → Reading**. Fonts come from your Mac; the code picker lists monospaced families. Changes apply to Markdown, code, HTML and EPUB, without changing fixed-layout PDF or Quick Look documents.
 

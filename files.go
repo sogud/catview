@@ -161,6 +161,7 @@ func (a *application) setRoot(chosen string, isDir bool) {
 	} else {
 		a.openDocument(path)
 	}
+	checkpointReaderSession()
 	a.installMenu()
 }
 

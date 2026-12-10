@@ -297,6 +297,7 @@ func (a *application) renameItem(path string) {
 		if active != "" {
 			a.openDocument(active)
 		}
+		checkpointReaderSession()
 		return nil
 	})
 }

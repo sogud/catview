@@ -93,12 +93,10 @@ func newReaderWindow(initialPath string, restore bool) *application {
 		if activeReader != nil {
 			activeReader.installMenu()
 		}
+		checkpointReaderSession()
 	})
 	if restore && initialPath == "" {
-		folders := recentHistoryFolders()
-		if len(folders) > 0 {
-			initialPath = folders[0]
-		}
+		initialPath = mostRecentAvailableFolder(openHistory)
 	}
 	if initialPath != "" {
 		if path, err := filepath.Abs(initialPath); err == nil {
@@ -109,6 +107,7 @@ func newReaderWindow(initialPath string, restore bool) *application {
 	}
 	a.installMenu()
 	a.win.Focus()
+	checkpointReaderSession()
 	return a
 }
 

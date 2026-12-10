@@ -229,6 +229,7 @@ func (a *application) activateDocument(d *document) {
 	}
 	a.restoreSelectedFileRow()
 	a.installMenu()
+	checkpointReaderSession()
 
 	a.redraw()
 }
@@ -260,6 +261,7 @@ func (a *application) removeTab(d *document) {
 					break
 				}
 			}
+			checkpointReaderSession()
 		}
 
 		a.redraw()

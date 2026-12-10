@@ -860,6 +860,7 @@ func main() {
 		return
 	}
 	mygo.App.OnBeforeQuit(func(e *mygo.QuitEvent) {
+		readerSessionQuitting = true
 		if err := saveReaderSession(); err != nil {
 			e.PreventDefault()
 			log.Printf("Cannot save window session: %v", err)
@@ -870,6 +871,7 @@ func main() {
 			}
 		}
 	})
+	mygo.App.OnQuitCanceled(func() { readerSessionQuitting = false })
 	var pendingPaths []string
 	ready := false
 	mygo.App.OnOpenFile(func(path string) {
@@ -889,6 +891,7 @@ func main() {
 	mygo.App.SetVersion(releaseVersion)
 	mygo.App.WhenReady(func() {
 		defer acknowledgeCatViewUpdateHealth()
+		defer func() { readerSessionReady = true; checkpointReaderSession() }()
 		ready = true
 		if len(pendingPaths) == 0 && len(os.Args) > 1 && !strings.HasPrefix(os.Args[1], "-") {
 			pendingPaths = append(pendingPaths, os.Args[1:]...)

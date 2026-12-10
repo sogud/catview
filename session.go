@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"log"
 	"os"
 	"path/filepath"
 
@@ -18,6 +19,18 @@ type savedReaderWindow struct {
 type savedReaderTab struct {
 	Path  string `json:"path"`
 	Scope string `json:"scope"`
+}
+
+// Keep intermediate restore and native quit window teardown out of the snapshot.
+var readerSessionReady, readerSessionQuitting bool
+
+func checkpointReaderSession() {
+	if !readerSessionReady || readerSessionQuitting {
+		return
+	}
+	if err := saveReaderSession(); err != nil {
+		log.Printf("Cannot save window session: %v", err)
+	}
 }
 
 func sessionPath() (string, error) {
@@ -45,6 +58,11 @@ func saveReaderSession() error {
 		}
 		windows = append(windows, w)
 	}
+	// The last window may already be closed when the app is asked to quit.
+	// A welcome window also must not erase a previously saved workspace.
+	if !hasReaderWorkspace(windows) {
+		return nil
+	}
 	data, err := json.Marshal(windows)
 	if err != nil {
 		return err
@@ -56,6 +74,53 @@ func saveReaderSession() error {
 	return writePreferences(path, data)
 }
 
+func hasReaderWorkspace(windows []savedReaderWindow) bool {
+	for _, w := range windows {
+		if w.Root != "" || len(w.Tabs) != 0 {
+			return true
+		}
+	}
+	return false
+}
+
+func availableReaderSession(data []byte) []savedReaderWindow {
+	var windows []savedReaderWindow
+	if json.Unmarshal(data, &windows) != nil {
+		return nil
+	}
+	for i := range windows {
+		w := &windows[i]
+		if info, err := os.Stat(w.Root); !filepath.IsAbs(w.Root) || err != nil || !(info.IsDir() || info.Mode().IsRegular()) {
+			w.Root = ""
+		}
+		tabs := w.Tabs[:0]
+		for _, tab := range w.Tabs {
+			if !filepath.IsAbs(tab.Path) || !filepath.IsAbs(tab.Scope) || !pathInScope(tab.Scope, tab.Path) {
+				continue
+			}
+			if info, err := os.Lstat(tab.Path); err == nil && info.Mode().IsRegular() {
+				tabs = append(tabs, tab)
+			}
+		}
+		w.Tabs = tabs
+	}
+	if !hasReaderWorkspace(windows) {
+		return nil
+	}
+	return windows
+}
+
+func mostRecentAvailableFolder(history []openedItem) string {
+	for _, item := range history {
+		if item.Folder {
+			if info, err := os.Stat(item.Path); err == nil && info.IsDir() {
+				return item.Path
+			}
+		}
+	}
+	return ""
+}
+
 func restoreReaderSession() bool {
 	path, err := sessionPath()
 	if err != nil {
@@ -65,8 +130,8 @@ func restoreReaderSession() bool {
 	if err != nil {
 		return false
 	}
-	var windows []savedReaderWindow
-	if json.Unmarshal(data, &windows) != nil {
+	windows := availableReaderSession(data)
+	if len(windows) == 0 {
 		return false
 	}
 	for _, w := range windows {
@@ -89,12 +154,7 @@ func restoreReaderSession() bool {
 			a.sidebarWidth = w.SidebarWidth
 		}
 		for _, tab := range w.Tabs {
-			if !filepath.IsAbs(tab.Path) || !filepath.IsAbs(tab.Scope) {
-				continue
-			}
-			if info, err := os.Stat(tab.Path); err == nil && !info.IsDir() {
-				a.openDocumentAt(tab.Path, tab.Scope, "")
-			}
+			a.openDocumentAt(tab.Path, tab.Scope, "")
 		}
 		for _, d := range a.tabs {
 			if d.path == w.Active {
@@ -103,9 +163,6 @@ func restoreReaderSession() bool {
 			}
 		}
 		a.redraw()
-	}
-	if len(windows) == 0 {
-		newReaderWindow("", false)
 	}
 	return true
 }
