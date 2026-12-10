@@ -82,13 +82,10 @@ func (a *application) documentPane() {
 		})
 		ui.DynamicOn(func() *document {
 			a.uiRevision.Get()
-			if a.doc != nil && a.doc.translation.busy {
-				return a.doc
-			}
-			return nil
+			return a.doc
 		}, func(d *document) {
 			if d != nil {
-				a.translationProgress(d)
+				a.translationFeedback(d)
 			}
 		})
 		ui.DynamicOn(func() readerViewKey { return a.readerKey(c) }, func(readerViewKey) { a.reader() })
@@ -193,24 +190,42 @@ func (a *application) translationTabButton(d *document, hover s.Color) {
 	if !supportsDocumentTranslation(d) {
 		return
 	}
-	ui.DynamicOn(func() bool {
+	type control struct {
+		label   string
+		enabled bool
+		editing bool
+	}
+	ui.DynamicOn(func() control {
 		a.uiRevision.Get()
 		if d.code != nil {
 			d.code.Version()
 		}
-		return a.doc == d && a.canStartDocumentTranslation()
-	}, func(enabled bool) {
-		label := a.tr("Translate document")
-		tooltip := label
-		if d.editing {
+		available := control{a.tr("Translate document"), a.doc == d && a.canStartDocumentTranslation(), d.editing}
+		switch {
+		case d.translation.busy:
+			available.label, available.enabled = a.tr("Cancel translation"), a.doc == d
+		case a.hasTranslation(d) && d.translation.mode != translationOriginal:
+			available.label = a.tr("Show original")
+		case a.hasTranslation(d):
+			available.label = a.tr("Show translation")
+		}
+		return available
+	}, func(state control) {
+		tooltip := state.label
+		if state.editing {
 			tooltip = a.tr("Finish editing")
 		}
 		button := ui.ButtonBase().Style(s.Height(26), s.Padding(0, 7), s.Align(s.Center), s.Justify(s.Center), s.Radius(4)).
-			Label(label).Disabled(!enabled).Tooltip(tooltip)
+			Label(state.label).Disabled(!state.enabled).Tooltip(tooltip)
 		button.Style(s.Hover(s.Background(hover)))
-		button.Children(func() { ui.Text(a.tr("Translation")).Style(s.FontSize(12)) })
-		button.OnClick(a.requestTranslation)
+		text := state.label
+		if text == a.tr("Translate document") {
+			text = a.tr("Translation")
+		}
+		button.Children(func() { ui.Text(text).Style(s.FontSize(12)) })
+		button.OnClick(a.useTranslationControl)
 	})
+
 }
 
 func documentModified(d *document) bool {

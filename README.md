@@ -124,7 +124,9 @@ Installation requires a writable app folder. If the in-app upgrade from an older
 
 Files are read locally, with no default document upload or telemetry. Update checks contact public GitHub release endpoints. Clicking an external link opens its destination through the system.
 
-Optional translation supports Markdown/TXT below 1 MiB. Choose **Translation** at the right of the document tabs or **Translation → Translate document** in the menu bar. Finish editing first if the document is in edit mode. CatView sends the current document only after you confirm the provider, and the result does not overwrite the file. Provider settings and keys are stored locally as plaintext with user-only permissions, **not in Keychain**. Google/Youdao web interfaces are unofficial; translation-provider integration remains experimental.
+Markdown and TXT files below 1 MiB can be translated using the button beside the document tabs or the Translation menu. Finish editing first. CatView shows the provider and model before sending the document and asks for confirmation. The button switches between the original and the completed result without another request. Bilingual Markdown is shown block by block; code and link destinations are preserved. You can show only the translation, copy it, or export it to a new file. PDF and EPUB document translation are not supported.
+
+In Settings → Translation, choose the provider, target language, and display mode. Save multiple comma-separated model names for one OpenAI-compatible endpoint and switch between them from the Translation menu. The connection test sends only the fixed sample “Hello.” Settings and keys stay local, **not in Keychain**. Google and Youdao web endpoints are unofficial.
 
 Report reproducible bugs through [Issues](https://github.com/sogud/catview/issues), using synthetic files when possible. Do not post credentials or private documents. For security-sensitive reports, use GitHub's private vulnerability reporting if available; otherwise ask for a private contact without disclosing exploit details publicly.
 

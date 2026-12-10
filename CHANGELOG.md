@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.14
+
+- Save and switch between multiple models for one OpenAI-compatible translation endpoint.
+- Switch between original and translated views without resending, view bilingual Markdown by block, and track or cancel translation.
+- Copy or export the result without overwriting the original. The connection test sends only a fixed sample.
+
 ## 0.1.13
 
 - Added a Translation button beside the document tabs for Markdown and plain text. The menu bar entry remains available.

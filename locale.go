@@ -158,6 +158,42 @@ func init() {
 	}
 }
 
+func init() {
+	translation := map[string]string{
+		"Translation display":                                         "翻译显示",
+		"Translation models":                                          "翻译模型列表",
+		"Separate model names with commas.":                           "多个模型名用逗号分隔。",
+		"Active model":                                                "当前模型",
+		"Translation model":                                           "切换翻译模型",
+		"Save up to 32 translation models.":                           "最多保存 32 个翻译模型。",
+		"Save and test connection":                                    "保存并测试连接",
+		"Sends only the fixed sample “Hello.”":                        "只发送固定示例「Hello.」。",
+		"Testing translation connection…":                             "正在测试翻译连接…",
+		"Translation connection works.":                               "翻译服务连接成功。",
+		"Translation connection failed. Check the provider settings.": "连接失败，请检查翻译服务设置。",
+		"Translation settings…":                                       "翻译设置…",
+		"Preparing translation…":                                      "准备翻译…",
+		"Translating %d / %d sections":                                "翻译中：%d / %d 个片段",
+		"Checking the complete translation…":                          "正在检查完整译文…",
+		"Translation progress":                                        "翻译进度",
+		"Translation complete":                                        "翻译完成",
+		"No prose to translate":                                       "没有需要翻译的文本",
+		"Translation canceled":                                        "已取消翻译",
+		"Try again":                                                   "重试",
+		"Show original":                                               "看原文",
+		"Show translation":                                            "看译文",
+		"Translate again":                                             "重新翻译",
+		"Copy translation":                                            "复制译文",
+		"Export translation…":                                         "导出译文…",
+		"Translation copied":                                          "已复制译文",
+		"Translation exported":                                        "已导出译文",
+		"Could not export. Choose a new filename.":                    "导出失败，请选一个新文件名。",
+	}
+	for key, value := range translation {
+		localeCatalog["zh-CN"][key] = value
+	}
+}
+
 func (a *application) translatorForUI() func(string) string {
 	// Dialogs may run in a goroutine: snapshot the selected locale first.
 	language := a.resolvedLanguage

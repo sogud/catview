@@ -27,8 +27,17 @@ func (a *application) showSettings() {
 	win.OnClosed(func() {
 		if a.settings == win {
 			a.settings = nil
+			a.settingsTabSelection = nil
 		}
 	})
+}
+
+func (a *application) showTranslationSettings() {
+	a.settingsTab = 2
+	if a.settingsTabSelection != nil {
+		a.settingsTabSelection.Set(2)
+	}
+	a.showSettings()
 }
 
 func (a *application) settingsChanged() {
@@ -80,6 +89,7 @@ func (a *application) settingsView() {
 	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Stretch), s.Background(s.Palette.Background)).Children(func() {
 		ui.Row().Style(s.Height(func() float32 { return max(float32(28), c.TitleBar().Get().Height) }), s.Width(s.Fill)).DragWindow()
 		selectedTab := ui.NewSignal(a.settingsTab)
+		a.settingsTabSelection = selectedTab
 		ui.DynamicOn(func() string { a.uiRevision.Get(); return a.language }, func(string) { a.settingsNavigation(selectedTab) })
 		ui.ScrollView().Style(s.Grow(1)).Children(func() {
 			ui.Column().Style(s.Width(s.Fill), s.MaxWidth(620), s.AlignSelf(s.Center), s.Padding(24, 32), s.Gap(24)).Children(func() {

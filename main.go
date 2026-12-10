@@ -34,6 +34,9 @@ type application struct {
 	fileOperation     bool
 	filePrompt        *mygo.Window
 	settingsTab       int
+
+	settingsTabSelection *ui.Signal[int]
+
 	colorTheme        string
 	preferencesError  string
 	root              string

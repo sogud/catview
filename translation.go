@@ -3,10 +3,7 @@ package main
 import (
 	"context"
 	"crypto/sha256"
-	"encoding/json"
 	"fmt"
-	"net/url"
-	"os"
 	"path/filepath"
 	"strings"
 
@@ -17,135 +14,26 @@ import (
 	translatekit "github.com/sogud/translate-kit"
 )
 
-// Credentials stay in CatView's local application data; never in Keychain.
-type translationSettings struct {
-	Provider string `json:"provider"`
-	Target   string `json:"target"`
-	Endpoint string `json:"endpoint"`
-	Model    string `json:"model"`
-	Key      string `json:"api_key,omitempty"`
-}
 type documentTranslation struct {
-	cancel     context.CancelFunc
-	serial     uint64
-	confirming bool
-	busy       bool
-	progress   string
-	text       string
-	revision   string
-	mode       int // 0 original, 1 translated, 2 bilingual
-	md         markdown.Options
+	cancel        context.CancelFunc
+	serial        uint64
+	confirming    bool
+	busy          bool
+	progress      string
+	status        string
+	progressValue float32
+	sourceLabel   string
+	bilingual     string
+	paired        bool
+	lastMode      int
+	configuration uint64
+
+	text     string
+	revision string
+	mode     int // 0 original, 1 translated, 2 bilingual
+	md       markdown.Options
 }
 
-func (s translationSettings) config() translatekit.Config {
-	return translatekit.Config{Provider: s.Provider, TargetLanguage: s.Target, BaseURL: s.Endpoint, LibreURL: s.Endpoint, Model: s.Model}
-}
-func (a *application) translationSettingsPath() string {
-	dir, err := mygo.App.Path(mygo.PathUserData)
-	if err != nil {
-		return ""
-	}
-	return filepath.Join(dir, "translation.json")
-}
-func (a *application) loadTranslationSettings() {
-	a.translationConfig = translationSettings{Provider: "ai", Target: "zh-CN"}
-	path := a.translationSettingsPath()
-	info, err := os.Lstat(path)
-	if err != nil || !info.Mode().IsRegular() || info.Size() > 64*1024 {
-		return
-	}
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return
-	}
-	var settings translationSettings
-	if json.Unmarshal(data, &settings) == nil {
-		a.translationConfig = settings
-	}
-}
-func (a *application) saveTranslationSettings() {
-	s := a.translationConfig
-	if err := translatekit.Validate(s.config()); err != nil {
-		a.translationNotice = err.Error()
-		return
-	}
-	path := a.translationSettingsPath()
-	if path == "" {
-		a.translationNotice = a.tr("Could not save settings")
-		return
-	}
-	if info, err := os.Lstat(path); err == nil && !info.Mode().IsRegular() {
-		a.translationNotice = a.tr("Could not save settings")
-		return
-	} else if err != nil && !os.IsNotExist(err) {
-		a.translationNotice = a.tr("Could not save settings")
-		return
-	}
-	data, err := json.MarshalIndent(s, "", "  ")
-	if err != nil {
-		a.translationNotice = a.tr("Could not save settings")
-		return
-	}
-	// CreateTemp uses 0600. Rename avoids a partially written key file.
-	file, err := os.CreateTemp(filepath.Dir(path), ".translation-*")
-	if err != nil {
-		a.translationNotice = a.tr("Could not save settings")
-		return
-	}
-	name := file.Name()
-	defer os.Remove(name)
-	_, err = file.Write(data)
-	if err == nil {
-		err = file.Sync()
-	}
-	closeErr := file.Close()
-	if err == nil {
-		err = closeErr
-	}
-	if err == nil {
-		err = os.Rename(name, path)
-	}
-	if err != nil {
-		a.translationNotice = a.tr("Could not save settings")
-		return
-	}
-	a.translationNotice = a.tr("Saved locally")
-}
-func (a *application) translationSettingsView() {
-	ui.Form(func() {
-		ui.Field(a.tr("Provider"), func() {
-			value := ui.NewSignal(a.translationConfig.Provider)
-			ui.Select(value, []string{"ai", "google", "google-cloud", "youdao", "libretranslate"}).Style(style.Width(240), style.AlignSelf(style.Start)).Label(a.tr("Provider")).OnChange(func() { a.translationConfig.Provider = value.Peek() })
-		})
-		ui.Field(a.tr("Target language"), func() {
-			value := ui.NewSignal(a.translationConfig.Target)
-			ui.Select(value, []string{"zh-CN", "zh-TW", "en", "ja", "ko", "fr", "de", "es", "pt", "ru"}).Style(style.Width(240), style.AlignSelf(style.Start)).Label(a.tr("Target language")).OnChange(func() { a.translationConfig.Target = value.Peek() })
-		})
-		ui.Field(a.tr("Endpoint"), func() {
-			value := ui.NewSignal(a.translationConfig.Endpoint)
-			ui.TextInput(value).Label(a.tr("Endpoint")).OnChange(func() { a.translationConfig.Endpoint = value.Peek() })
-		})
-		ui.Field(a.tr("Model"), func() {
-			value := ui.NewSignal(a.translationConfig.Model)
-			ui.TextInput(value).Label(a.tr("Model")).OnChange(func() { a.translationConfig.Model = value.Peek() })
-		})
-		ui.Field(a.tr("API key"), func() {
-			value := ui.NewSignal(a.translationConfig.Key)
-			ui.TextInput(value).Password(true).Label(a.tr("API key")).OnChange(func() { a.translationConfig.Key = value.Peek() })
-		})
-	})
-	ui.Column().Style(style.Gap(6)).Children(func() {
-		ui.Text(a.tr("Only explicit translation sends text to the selected provider. Google and Youdao web services are unofficial.")).Style(style.FontSize(11), style.TextColor(style.Palette.TextMuted))
-		ui.Text(a.tr("Keys are saved locally as plain text with user-only file permissions, not in Keychain.")).Style(style.FontSize(11), style.TextColor(style.Palette.TextMuted))
-	})
-	ui.Row().Style(style.Width(style.Fill), style.Gap(12), style.Align(style.Center)).Children(func() {
-		ui.Text(func() string { a.uiRevision.Get(); return a.translationNotice }).Style(style.Grow(1), style.FontSize(11), style.TextColor(style.Palette.TextMuted))
-		ui.Button(a.tr("Save")).Style(style.MinWidth(76), style.Height(30)).OnClick(func() {
-			a.saveTranslationSettings()
-			a.redraw()
-		})
-	})
-}
 func plainTranslationText(d *document) bool {
 	if d == nil || d.kind != kindText {
 		return false
@@ -187,7 +75,11 @@ func clearTranslation(d *document) {
 	cancelTranslation(d)
 	d.translation.text = ""
 	d.translation.revision = ""
-	d.translation.mode = 0
+	d.translation.mode = translationOriginal
+	d.translation.lastMode = translationOriginal
+	d.translation.bilingual = ""
+	d.translation.paired = false
+	d.translation.status = ""
 }
 func (a *application) translationCurrent(d *document, serial uint64, revision string) bool {
 	if a.win == nil || a.win.IsDestroyed() || d.translation.serial != serial || d.editing || translationRevision(d) != revision {
@@ -200,6 +92,42 @@ func (a *application) translationCurrent(d *document, serial uint64, revision st
 	}
 	return false
 }
+func (a *application) hasTranslation(d *document) bool {
+	return canTranslate(d) && d.translation.text != "" && d.translation.revision == translationRevision(d) &&
+		d.translation.configuration == translationSettingsRevision
+}
+
+func (a *application) useTranslationControl() {
+	d := a.doc
+	if d == nil || d.translation.confirming {
+		return
+	}
+	if d.translation.busy {
+		cancelTranslation(d)
+		d.translation.status = a.tr("Translation canceled")
+		a.redraw()
+		return
+	}
+	if !a.canStartDocumentTranslation() {
+		return
+	}
+	if a.hasTranslation(d) {
+		if d.translation.mode == translationOriginal {
+			mode := d.translation.lastMode
+			if mode == translationOriginal {
+				mode = a.translationConfig.displayMode()
+			}
+			d.translation.mode = mode
+		} else {
+			d.translation.lastMode = d.translation.mode
+			d.translation.mode = translationOriginal
+		}
+		a.redraw()
+		return
+	}
+	a.requestTranslation()
+}
+
 func (a *application) requestTranslation() {
 	d := a.doc
 	if !a.canStartDocumentTranslation() {
@@ -208,7 +136,7 @@ func (a *application) requestTranslation() {
 	settings := a.translationConfig // Includes key only in memory; never log this value.
 	if err := translatekit.Validate(settings.config()); err != nil {
 		a.translationNotice = err.Error()
-		a.showSettings()
+		a.showTranslationSettings()
 		return
 	}
 	if len(d.source) > 1024*1024 {
@@ -219,15 +147,11 @@ func (a *application) requestTranslation() {
 	d.translation.confirming = true
 	a.redraw()
 	serial := d.translation.serial
+	configuration := translationSettingsRevision
 	revision := translationRevision(d)
-	body := d.source
-	provider := settings.Provider
-	if provider == "ai" || provider == "libretranslate" {
-		endpoint, _ := url.Parse(settings.Endpoint)
-		provider += " · " + endpoint.Host
-	}
+	body, markdownDocument := d.source, d.kind == kindMarkdown
 	win := a.win
-	message := a.tr("Send this document to the selected translation provider?") + "\n" + provider + " → " + settings.Target + "\n" + a.tr("The original file will not change.")
+	message := a.tr("Send this document to the selected translation provider?") + "\n" + settings.label() + "\n" + a.tr("The original file will not change.")
 	sendLabel, cancelLabel := a.tr("Translate document"), a.tr("Cancel")
 	go func() {
 		result, err := mygo.Dialog.Message(mygo.MessageOptions{Parent: win, Type: mygo.MessageWarning, Message: message, Buttons: []string{sendLabel, cancelLabel}, DefaultButton: 1, CancelButton: 1})
@@ -241,12 +165,12 @@ func (a *application) requestTranslation() {
 				return
 			}
 			ctx, cancel := context.WithCancel(context.Background())
-			d.translation.text = ""
-			d.translation.revision = ""
-			d.translation.mode = 0
 			d.translation.cancel = cancel
 			d.translation.busy = true
-			d.translation.progress = ""
+			d.translation.status = ""
+			d.translation.sourceLabel = settings.label()
+			d.translation.progress = a.tr("Preparing translation…")
+			d.translation.progressValue = -1
 			if a.translator == nil {
 				a.translator = translatekit.New(translatekit.Options{})
 			}
@@ -256,14 +180,24 @@ func (a *application) requestTranslation() {
 				translated, err := client.Translate(ctx, translatekit.Request{Config: settings.config(), APIKey: settings.Key, Text: body, Revision: revision}, func(p translatekit.Progress) {
 					win.Update(func() {
 						if a.translationCurrent(d, serial, revision) {
-							d.translation.progress = fmt.Sprintf("%d / %d", p.Completed, p.Total)
-
+							if p.Total > 0 {
+								d.translation.progressValue = float32(p.Completed) / float32(p.Total)
+								d.translation.progress = fmt.Sprintf(a.tr("Translating %d / %d sections"), p.Completed, p.Total)
+								if p.Completed == p.Total {
+									d.translation.progress = a.tr("Checking the complete translation…")
+								}
+							}
 							a.redraw()
 						}
 					})
 				})
+				var pairedText string
+				var paired bool
+				if err == nil && markdownDocument {
+					pairedText, paired = bilingualMarkdown(body, translated.Text)
+				}
 				win.Update(func() {
-					if !a.translationCurrent(d, serial, revision) {
+					if !a.translationCurrent(d, serial, revision) || configuration != translationSettingsRevision {
 						return
 					}
 					d.translation.cancel = nil
@@ -272,7 +206,7 @@ func (a *application) requestTranslation() {
 					if err != nil {
 						// Core redacts provider errors; the UI deliberately uses a generic message.
 						if ctx.Err() == nil {
-							a.translationMessage(a.tr("Translation failed. Check provider settings or try again."))
+							d.translation.status = a.tr("Translation failed. Check provider settings or try again.")
 						}
 						a.redraw()
 						return
@@ -282,7 +216,14 @@ func (a *application) requestTranslation() {
 					}
 					d.translation.text = translated.Text
 					d.translation.revision = revision
-					d.translation.mode = 1
+					d.translation.configuration = configuration
+					d.translation.bilingual, d.translation.paired = pairedText, paired
+					d.translation.mode = a.translationConfig.displayMode()
+					d.translation.lastMode = d.translation.mode
+					d.translation.status = a.tr("Translation complete")
+					if translated.Sections == 0 {
+						d.translation.status = a.tr("No prose to translate")
+					}
 					a.redraw()
 				})
 			}()
@@ -305,18 +246,41 @@ func (a *application) translationMenuItems() []*mygo.MenuItem {
 		}
 	}
 	items := []*mygo.MenuItem{
-		{ID: "translate", Label: a.tr("Translate document"), Click: action(a.requestTranslation)},
-		{ID: "translation-cancel", Label: a.tr("Cancel translation"), Click: action(func() { cancelTranslation(a.doc) })},
+		{ID: "translate", Label: a.tr("Translate document"), Click: action(a.useTranslationControl)},
+		{ID: "translation-cancel", Label: a.tr("Cancel translation"), Click: action(a.useTranslationControl)},
+		{ID: "translation-again", Label: a.tr("Translate again"), Click: action(a.requestTranslation)},
+		{ID: "translation-copy", Label: a.tr("Copy translation"), Click: action(a.copyTranslation)},
+		{ID: "translation-export", Label: a.tr("Export translation…"), Click: action(a.exportTranslation)},
 		mygo.Separator(),
 	}
 	for mode, key := range []string{"Original", "Translated", "Bilingual"} {
 		value := mode
 		items = append(items, &mygo.MenuItem{ID: fmt.Sprintf("translation-mode-%d", mode), Label: a.tr(key), Type: mygo.MenuItemCheckbox, Click: action(func() {
-			if a.doc != nil {
+			if a.hasTranslation(a.doc) {
 				a.doc.translation.mode = value
+				if value != translationOriginal {
+					a.doc.translation.lastMode = value
+				}
 			}
 		})})
 	}
+	items = append(items, mygo.Separator())
+	if a.translationConfig.Provider == "ai" {
+		var models []*mygo.MenuItem
+		for _, model := range translationModels(strings.Join(a.translationConfig.Models, "\n"), a.translationConfig.Model) {
+			models = append(models, &mygo.MenuItem{Label: model, Type: mygo.MenuItemCheckbox, Checked: a.translationConfig.Model == model, Click: action(func() {
+				settings := a.translationConfig
+				if settings.Model != model {
+					settings.Model = model
+					a.saveTranslationSettings(settings)
+				}
+			})})
+		}
+		if len(models) > 1 {
+			items = append(items, &mygo.MenuItem{Label: a.tr("Translation model"), Submenu: models})
+		}
+	}
+	items = append(items, &mygo.MenuItem{Label: a.tr("Translation settings…"), Click: action(a.showTranslationSettings)})
 	return items
 }
 func (a *application) syncTranslationMenu() {
@@ -325,8 +289,12 @@ func (a *application) syncTranslationMenu() {
 	}
 	d := a.doc
 	busy := d != nil && d.translation.busy
-	hasResult := d != nil && d.translation.text != "" && d.translation.revision == translationRevision(d) && !d.editing
-	for id, enabled := range map[string]bool{"translate": a.canStartDocumentTranslation(), "translation-cancel": busy} {
+	hasResult := a.hasTranslation(d)
+	ready := a.canStartDocumentTranslation()
+	for id, enabled := range map[string]bool{
+		"translate": ready, "translation-cancel": busy, "translation-again": hasResult && ready,
+		"translation-copy": hasResult, "translation-export": hasResult,
+	} {
 		if item := a.menu.ItemByID(id); item != nil && item.IsEnabled() != enabled {
 			item.SetEnabled(enabled)
 		}
@@ -348,14 +316,18 @@ func (a *application) translationReader(d *document) bool {
 	c := ui.Current()
 	state := &d.translation
 
-	if state.mode == 0 || state.text == "" || d.editing || state.revision != translationRevision(d) {
+	if state.mode == translationOriginal || !a.hasTranslation(d) {
 		return false
 	}
 	state.md.LoadImage = d.md.LoadImage
 	state.md.Theme = &markdown.Theme{FontSize: a.fontSize, LineHeight: a.lineHeight, Link: a.linkColor(ui.Untrack(c.Theme).Dark), BlockSpacing: 1.1, CodeSize: 1, CodeBlockBackground: style.Palette.Background}
 	ui.ScrollView().Style(style.Grow(1), style.Padding(30, 38)).Children(func() {
 		ui.Column().Style(style.Width(style.Fill), style.MaxWidth(a.preferredTextWidth()), style.AlignSelf(style.Center), style.Gap(20)).Children(func() {
-			if state.mode == 2 {
+			if state.mode == translationParallel && state.paired {
+				markdown.View(state.bilingual, &state.md)
+				return
+			}
+			if state.mode == translationParallel {
 				ui.Text(a.tr("Original")).Style(style.FontWeight(style.Bold))
 				// Separate options prevent original and translated render state collision.
 				if d.kind == kindMarkdown {
@@ -376,14 +348,4 @@ func (a *application) translationReader(d *document) bool {
 		})
 	})
 	return true
-}
-
-func (a *application) translationProgress(d *document) {
-	if d == nil {
-		return
-	}
-	ui.Row().Style(style.Padding(6, 16), style.Gap(12), style.Align(style.Center)).Children(func() {
-		ui.Text(func() string { a.uiRevision.Get(); return a.tr("Translating…") + " " + d.translation.progress }).Style(style.FontSize(12), style.Grow(1))
-		ui.Button(a.tr("Cancel")).OnClick(func() { cancelTranslation(d); a.redraw() })
-	})
 }
