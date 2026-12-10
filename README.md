@@ -14,7 +14,7 @@ A lightweight macOS file reader with a native file tree and tabs. Browse documen
 
 ## Install
 
-**macOS 12 or later · Apple Silicon (arm64).** No Intel build is currently provided. Some decoders require newer macOS versions.
+**macOS 13 or later · Apple Silicon (arm64).** No Intel build is currently provided. Some decoders require newer macOS versions.
 
 1. Download `CatView-0.1.7-macos-arm64.zip` from [Releases](https://github.com/sogud/catview/releases/tag/v0.1.7).
 2. Unzip it and move `CatView.app` to Applications.
@@ -116,9 +116,9 @@ System viewers depend on macOS, installed extensions and file encoding. A contai
 
 The default macOS theme uses a white/dark-gray reading area and system sidebar material. Choose from seven light/dark palettes, adjust the accent color, font size, line spacing and text width. The interface can follow the system language or select one of 18 languages; translations and RTL layout are incomplete.
 
-Automatic update checks run about every six hours. Downloads are verified before offering **Install and Restart**; installation requires that click and is blocked by unsaved edits. Settings has separate automatic-check and automatic-download switches. Manual checking remains in the app menu. Installation requires a writable app folder.
+Update checks and downloads have separate settings. **Install and Restart** is available after verification; unsaved changes block installation. Optional automatic installation is off by default. When enabled, it waits for five minutes in the background with all documents and dialogs closed. The previous app is kept during replacement, and the updater tries to restore it if the new app fails its startup check.
 
-Alpha 5 users can upgrade through the updater. Alpha 4 and earlier should install the current ZIP manually once.
+Installation requires a writable app folder. If the in-app upgrade from an older build fails, download the ZIP and replace CatView after quitting it.
 
 ## Privacy and security
 

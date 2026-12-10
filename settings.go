@@ -2,8 +2,8 @@ package main
 
 import (
 	"fmt"
-
 	"github.com/egoist/mygo"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -40,7 +40,8 @@ func (a *application) refreshAppearance() {
 	a.applySystemAppearance()
 	if a.win != nil {
 		a.win.SetVibrancy(a.sidebarMaterial())
-		a.win.Invalidate()
+
+		a.redraw()
 	}
 	a.epubSetFont()
 	a.epubSetFamilies()
@@ -55,36 +56,65 @@ func (a *application) refreshAppearance() {
 	}
 }
 
-func (a *application) settingsView(c *ui.Context) {
-	// Preferences keep system colors; document palettes only color previews.
-	t := *c.Theme()
+func settingsWindowTheme(dark bool) *ui.Theme {
+	t := *ui.LightTheme()
+	if dark {
+		t = *ui.DarkTheme()
+	}
 	t.Spacing = 3
 	if t.Dark {
-		t.Background, t.Surface = ui.Hex("#252525"), ui.Hex("#303030")
-		t.Border, t.Accent = ui.Hex("#474747"), ui.Hex("#0A84FF")
+		t.Background, t.Surface = s.Hex("#252525"), s.Hex("#303030")
+		t.Border, t.Accent = s.Hex("#474747"), s.Hex("#0A84FF")
 	} else {
-		t.Background, t.Surface = ui.Hex("#F5F5F5"), ui.Hex("#FFFFFF")
-		t.Border, t.Accent = ui.Hex("#DCDCDC"), ui.Hex("#007AFF")
+		t.Background, t.Surface = s.Hex("#F5F5F5"), s.Hex("#FFFFFF")
+		t.Border, t.Accent = s.Hex("#DCDCDC"), s.Hex("#007AFF")
 	}
-	c.SetTheme(&t)
-	ui.Column(c).Fill().AlignItems(ui.Stretch).Background(t.Background).Children(func() {
-		ui.Row(c).Height(max(float32(28), c.TitleBar().Height)).FillWidth().DragWindow()
-		a.settingsNavigation(c)
-		ui.Scroll(c).Grow(1).Children(func() {
-			ui.Column(c).FillWidth().MaxWidth(620).AlignSelf(ui.Center).Padding(24, 32).Gap(24).Children(func() {
-				switch a.settingsTab {
-				case 0:
-					a.appearanceSettings(c)
-				case 1:
-					a.readingSettings(c)
-				case 2:
-					a.translationSettingsView(c)
-				case 3:
-					a.updateSettings(c)
+	return &t
+
+}
+
+func (a *application) settingsView() {
+	c := ui.Current()
+	c.SetThemes(settingsWindowTheme(false), settingsWindowTheme(true))
+
+	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Stretch), s.Background(s.Palette.Background)).Children(func() {
+		ui.Row().Style(s.Height(func() float32 { return max(float32(28), c.TitleBar().Get().Height) }), s.Width(s.Fill)).DragWindow()
+		selectedTab := ui.NewSignal(a.settingsTab)
+		ui.DynamicOn(func() string { a.uiRevision.Get(); return a.language }, func(string) { a.settingsNavigation(selectedTab) })
+		ui.ScrollView().Style(s.Grow(1)).Children(func() {
+			ui.Column().Style(s.Width(s.Fill), s.MaxWidth(620), s.AlignSelf(s.Center), s.Padding(24, 32), s.Gap(24)).Children(func() {
+				type page struct {
+					tab                                         int
+					language, colorTheme, readingFont, codeFont string
+					mode, accent, icons, codeTheme, width       int
+					dark                                        bool
 				}
-				if a.preferencesError != "" {
-					ui.Text(c, a.preferencesError).TextColor(t.Danger)
-				}
+				ui.DynamicOn(func() page {
+					a.uiRevision.Get()
+					p := page{tab: selectedTab.Get(), language: a.language, dark: c.Theme().Dark}
+					if p.tab == 0 {
+						p.colorTheme, p.mode, p.accent, p.icons = a.colorTheme, a.themeMode, a.accentIndex, a.fileIconStyle
+					}
+					if p.tab == 1 {
+						p.readingFont, p.codeFont, p.codeTheme, p.width = a.readingFont, a.codeFont, a.markdownCodeMode, a.readingWidth
+					}
+					return p
+				}, func(p page) {
+					switch p.tab {
+					case 0:
+						a.appearanceSettings()
+					case 1:
+						a.readingSettings()
+					case 2:
+						a.translationSettingsView()
+					case 3:
+						ui.Dynamic(func() { a.uiRevision.Get(); a.updateSettings() })
+					}
+
+					if a.preferencesError != "" {
+						ui.Text(a.preferencesError).Style(s.TextColor(s.Palette.Danger))
+					}
+				})
 			})
 		})
 	})
@@ -97,25 +127,31 @@ var settingsGlyphs = []*ui.SVG{
 	ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M20 7a9 9 0 0 0-15-2L2 8m0-5v5h5M4 17a9 9 0 0 0 15 2l3-3m0 5v-5h-5"/></svg>`)),
 }
 
-func (a *application) settingsNavigation(c *ui.Context) {
-	t := c.Theme()
-	ui.Row(c).Padding(8, 24, 12, 24).Justify(ui.Center).Children(func() {
+func (a *application) settingsNavigation(selected *ui.Signal[int]) {
+	ui.Row().Style(s.Padding(8, 24, 12, 24), s.Justify(s.Center)).Children(func() {
 		labels := []string{a.tr("Appearance"), a.tr("Reading"), a.tr("Translation"), a.tr("Updates")}
-		tabs := ui.TabsBase(c, &a.settingsTab, len(labels))
-		tabs.List.Gap(6).Label(a.tr("Settings")).Children(func() {
+
+		tabs := ui.TabsBase(selected)
+
+		tabs.List.Style(s.Gap(6)).Label(a.tr("Settings")).OnChange(func() { a.settingsTab = selected.Peek() }).Children(func() {
 			for i, label := range labels {
-				tab := tabs.Tab(i).MinWidth(72).Height(62).Padding(6, 12).Radius(8).Label(label)
-				color := t.TextMuted
-				if i == a.settingsTab {
-					color = t.Accent
-					tab.Background(t.Surface).Border(1, t.Border)
-				} else if tab.Hovered() {
-					tab.Background(t.SurfaceHover)
+				tab := tabs.Tab().Style(s.MinWidth(72), s.Height(62), s.Padding(6, 12), s.Radius(8),
+					s.Hover(s.Background(s.Palette.SurfaceHover)), s.Dynamic(func() s.Attr {
+						if i == selected.Get() {
+							return s.Of(s.Background(s.Palette.Surface), s.BorderWidth(1), s.BorderColor(s.Palette.Border))
+						}
+						return s.Background(s.Transparent)
+					})).Label(label)
+				color := func() s.Color {
+					if i == selected.Get() {
+						return s.Palette.Accent
+					}
+					return s.Palette.TextMuted
 				}
 				tab.Children(func() {
-					ui.Column(c).Fill().AlignItems(ui.Center).Justify(ui.Center).Gap(4).Children(func() {
-						ui.Icon(c, settingsGlyphs[i]).FontSize(26).TextColor(color)
-						ui.Text(c, label).FontSize(12).TextColor(color)
+					ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Center), s.Justify(s.Center), s.Gap(4)).Children(func() {
+						ui.Icon(settingsGlyphs[i]).Style(s.FontSize(26), s.TextColor(color))
+						ui.Text(label).Style(s.FontSize(12), s.TextColor(color))
 					})
 				})
 			}
@@ -123,21 +159,27 @@ func (a *application) settingsNavigation(c *ui.Context) {
 	})
 }
 
-func (a *application) appearanceSettings(c *ui.Context) {
-	t := c.Theme()
-	ui.Form(c, func() {
-		ui.Field(c, a.tr("Appearance"), func() {
-			if ui.Segmented(c, &a.themeMode, a.tr("System"), a.tr("Light"), a.tr("Dark")).AlignSelf(ui.Start).Label(a.tr("Appearance")).Changed() {
+func (a *application) appearanceSettings() {
+	c := ui.Current()
+	t := ui.Untrack(c.Theme)
+	ui.Form(func() {
+		ui.Field(a.tr("Appearance"), func() {
+			choice := ui.NewSignal(a.themeMode)
+			ui.Segmented(choice, a.tr("System"), a.tr("Light"), a.tr("Dark")).Style(s.AlignSelf(s.Start)).Label(a.tr("Appearance")).OnChange(func() {
+				a.themeMode = choice.Peek()
 				a.settingsChanged()
-			}
+			})
 		})
-		ui.Field(c, a.tr("Color theme"), func() {
+		ui.Field(a.tr("Color theme"), func() {
 			selected := a.tr(a.selectedTheme().name)
 			var names []string
 			for _, theme := range colorThemes {
 				names = append(names, a.tr(theme.name))
 			}
-			if ui.Select(c, &selected, names).Width(240).AlignSelf(ui.Start).Label(a.tr("Color theme")).Changed() {
+
+			choice := ui.NewSignal(selected)
+			ui.Select(choice, names).Style(s.Width(240), s.AlignSelf(s.Start)).Label(a.tr("Color theme")).OnChange(func() {
+				selected = choice.Peek()
 				for _, theme := range colorThemes {
 					if a.tr(theme.name) == selected {
 						a.colorTheme = theme.id
@@ -146,91 +188,105 @@ func (a *application) appearanceSettings(c *ui.Context) {
 					}
 				}
 				a.settingsChanged()
-			}
+			})
 		})
-		ui.Field(c, a.tr("Accent color"), func() {
-			picker := ui.SegmentedBase(c, &a.accentIndex, len(accentPalettes))
-			picker.Track.AlignItems(ui.Center).Gap(5).Label(a.tr("Accent color")).Children(func() {
+		ui.Field(a.tr("Accent color"), func() {
+			accent := ui.NewSignal(a.accentIndex)
+			picker := ui.SegmentedBase(accent)
+
+			picker.Group.Style(s.Align(s.Center), s.Gap(5)).Label(a.tr("Accent color")).Children(func() {
 				for i, palette := range accentPalettes {
-					chip := picker.Segment(i).Size(34, 34).Padding(4).Center().Radius(17).Label(a.tr(palette.name)).Tooltip(a.tr(palette.name))
+					chip := picker.Segment().Style(s.Width(34), s.Height(34), s.Padding(4), s.Align(s.Center), s.Justify(s.Center), s.Radius(17)).Label(a.tr(palette.name)).Tooltip(a.tr(palette.name))
 					chip.Children(func() {
-						ui.Box(c).Size(24, 24).Radius(12).Center().Background(ui.Hex(palette.swatch)).Children(func() {
+						ui.Box().Style(s.Width(24), s.Height(24), s.Radius(12), s.Align(s.Center), s.Justify(s.Center), s.Background(s.Hex(palette.swatch))).Children(func() {
 							if i == a.accentIndex {
-								color := ui.Hex("#FFFFFF")
+								color := s.Hex("#FFFFFF")
 								if i == 4 || i == 7 {
-									color = ui.Hex("#1D1D1F")
+									color = s.Hex("#1D1D1F")
 								}
-								ui.Text(c, "✓").FontSize(14).Bold().TextColor(color)
+								ui.Text("✓").Style(s.FontSize(14), s.FontWeight(s.Bold), s.TextColor(color))
 							}
 						})
 					})
 				}
 			})
-			if picker.Track.Changed() {
-				a.settingsChanged()
-			}
+
+			picker.Group.OnChange(func() { a.accentIndex = accent.Peek(); a.settingsChanged() })
 		})
-		a.languageSettings(c)
-		ui.Field(c, a.tr("File icons"), func() {
-			if ui.Segmented(c, &a.fileIconStyle, a.tr("System"), "Material").AlignSelf(ui.Start).Label(a.tr("File icons")).Changed() {
+		a.languageSettings()
+		ui.Field(a.tr("File icons"), func() {
+			choice := ui.NewSignal(a.fileIconStyle)
+			ui.Segmented(choice, a.tr("System"), "Material").Style(s.AlignSelf(s.Start)).Label(a.tr("File icons")).OnChange(func() {
+				a.fileIconStyle = choice.Peek()
 				a.systemIcons = nil
 				a.settingsChanged()
-			}
+			})
 		})
 	})
 	// Reading colors are confined to this live sample.
-	t = a.theme(c)
-	ui.Row(c).Height(96).FillWidth().Background(t.Background).TextColor(t.Text).Border(1, t.Border).Radius(6).Children(func() {
-		ui.Column(c).Width(150).FillHeight().Padding(12).Gap(6).Background(t.Surface).Children(func() {
-			ui.Text(c, "CatView").FontSize(12).TextColor(t.TextMuted)
-			ui.Text(c, "README.md").FontSize(12).FillWidth().Padding(5, 7).Radius(4).Background(t.Accent).TextColor(t.AccentText)
+	t = a.theme()
+	ui.Row().Style(s.Height(96), s.Width(s.Fill), s.Background(s.Palette.Background), s.TextColor(s.Palette.Text), s.BorderWidth(1), s.BorderColor(s.Palette.Border), s.Radius(6)).Children(func() {
+		ui.Column().Style(s.Width(150), s.Height(s.Fill), s.Padding(12), s.Gap(6), s.Background(s.Palette.Surface)).Children(func() {
+			ui.Text("CatView").Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted))
+			ui.Text("README.md").Style(s.FontSize(12), s.Width(s.Fill), s.Padding(5, 7), s.Radius(4), s.Background(s.Palette.Accent), s.TextColor(s.Palette.AccentText))
 		})
-		ui.Column(c).Grow(1).Padding(14, 18).Gap(6).Children(func() {
-			ui.Text(c, a.tr("Open and read.")).Bold()
-			ui.Text(c, a.tr("Theme preview")).FontSize(12).TextColor(t.TextMuted)
-			ui.Text(c, a.tr("Link")).FontSize(12).TextColor(a.linkColor(t.Dark))
+		ui.Column().Style(s.Grow(1), s.Padding(14, 18), s.Gap(6)).Children(func() {
+			ui.Text(a.tr("Open and read.")).Style(s.FontWeight(s.Bold))
+			ui.Text(a.tr("Theme preview")).Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted))
+
+			ui.Text(a.tr("Link")).Style(s.FontSize(12), s.TextColor(a.linkColor(t.Dark)))
 		})
 	})
 }
 
-func (a *application) readingSettings(c *ui.Context) {
-	a.fontSettings(c)
-	ui.Form(c, func() {
-		ui.Field(c, a.tr("Code block theme"), func() {
-			if ui.Segmented(c, &a.markdownCodeMode, a.tr("Follow reading theme"), a.tr("Light"), a.tr("Dark")).AlignSelf(ui.Start).Label(a.tr("Code block theme")).Changed() {
+func (a *application) readingSettings() {
+	a.fontSettings()
+	ui.Form(func() {
+		ui.Field(a.tr("Code block theme"), func() {
+			choice := ui.NewSignal(a.markdownCodeMode)
+			ui.Segmented(choice, a.tr("Follow reading theme"), a.tr("Light"), a.tr("Dark")).Style(s.AlignSelf(s.Start)).Label(a.tr("Code block theme")).OnChange(func() {
+				a.markdownCodeMode = choice.Peek()
 				a.settingsChanged()
-			}
+			})
 		})
-		ui.Field(c, a.tr("Font size"), func() {
+		ui.Field(a.tr("Font size"), func() {
 			fontSize := float64(a.fontSize)
-			ui.Row(c).AlignItems(ui.Center).Gap(10).Children(func() {
-				if ui.StepSlider(c, &fontSize, float64(minReadingFontSize), float64(maxReadingFontSize), 1).Label(a.tr("Font size")).Grow(1).Changed() {
+			ui.Row().Style(s.Align(s.Center), s.Gap(10)).Children(func() {
+				value := ui.NewSignal(fontSize)
+				ui.StepSlider(value, float64(minReadingFontSize), float64(maxReadingFontSize), 1).Label(a.tr("Font size")).Style(s.Grow(1)).OnChange(func() {
+					fontSize = value.Peek()
 					a.fontSize = float32(fontSize)
 					a.settingsChanged()
-				}
-				ui.Text(c, fmt.Sprintf("%.0f", a.fontSize)).Width(36).TextAlign(ui.End)
+				})
+				ui.Text(func() string { a.uiRevision.Get(); return fmt.Sprintf("%.0f", a.fontSize) }).Style(s.Width(36), s.TextAlign(s.End))
 			})
 		})
-		ui.Field(c, a.tr("Line spacing"), func() {
+		ui.Field(a.tr("Line spacing"), func() {
 			spacing := float64(a.lineHeight)
-			ui.Row(c).AlignItems(ui.Center).Gap(10).Children(func() {
-				if ui.StepSlider(c, &spacing, 1.4, 2.0, 0.05).Label(a.tr("Line spacing")).Grow(1).Changed() {
+			ui.Row().Style(s.Align(s.Center), s.Gap(10)).Children(func() {
+				value := ui.NewSignal(spacing)
+				ui.StepSlider(value, 1.4, 2.0, 0.05).Label(a.tr("Line spacing")).Style(s.Grow(1)).OnChange(func() {
+					spacing = value.Peek()
 					a.lineHeight = float32(spacing)
 					a.settingsChanged()
-				}
-				ui.Text(c, fmt.Sprintf("%.2f", a.lineHeight)).Width(36).TextAlign(ui.End)
+				})
+				ui.Text(func() string { a.uiRevision.Get(); return fmt.Sprintf("%.2f", a.lineHeight) }).Style(s.Width(36), s.TextAlign(s.End))
 			})
 		})
-		ui.Field(c, a.tr("Text width"), func() {
-			if ui.Segmented(c, &a.readingWidth, a.tr("Standard"), a.tr("Wide")).AlignSelf(ui.Start).Label(a.tr("Text width")).Changed() {
+		ui.Field(a.tr("Text width"), func() {
+			choice := ui.NewSignal(a.readingWidth)
+			ui.Segmented(choice, a.tr("Standard"), a.tr("Wide")).Style(s.AlignSelf(s.Start)).Label(a.tr("Text width")).OnChange(func() {
+				a.readingWidth = choice.Peek()
 				a.settingsChanged()
-			}
+			})
 		})
 	})
-	t := a.theme(c)
-	ui.Column(c).FillWidth().Padding(18).Gap(a.fontSize*(a.lineHeight-1)).Background(t.Background).TextColor(t.Text).Border(1, t.Border).Radius(6).Children(func() {
-		ui.Text(c, a.tr("Open and read.")).Font(a.readingFont).FontSize(a.fontSize).Bold()
-		ui.Text(c, a.tr("Reading preview")).Font(a.readingFont).FontSize(a.fontSize).TextColor(t.TextMuted)
+	t := a.theme()
+
+	ui.Column().Style(s.Width(s.Fill), s.Padding(18), s.Gap(func() float32 { a.uiRevision.Get(); return a.fontSize * (a.lineHeight - 1) }), s.Background(t.Background), s.TextColor(t.Text), s.BorderWidth(1), s.BorderColor(t.Border), s.Radius(6)).Children(func() {
+		ui.Text(a.tr("Open and read.")).Style(s.Font(a.readingFont), s.FontSize(func() float32 { a.uiRevision.Get(); return a.fontSize }), s.FontWeight(s.Bold))
+
+		ui.Text(a.tr("Reading preview")).Style(s.Font(a.readingFont), s.FontSize(func() float32 { a.uiRevision.Get(); return a.fontSize }), s.TextColor(t.TextMuted))
 	})
 }
 

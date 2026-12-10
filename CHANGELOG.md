@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.11
+
+- Migrated the native interface to MyGo 1.0 beta 10. The file tree, tabs, editor, previews, and translation controls remain in CatView.
+- Added optional idle installation of verified stable updates (off by default). The updater checks for unsaved work, validates the replacement, and retains the previous app for recovery if the new app fails its startup check.
+- The arm64 build declares macOS 13 or later, matching the executable's minimum OS.
+
 ## 0.1.10
 
 - 阅读区自动检测当前文件的外部修改并刷新，兼容替换保存；未保存内容不会被覆盖。

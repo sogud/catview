@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/markdown"
 	translatekit "github.com/sogud/translate-kit"
@@ -109,27 +110,39 @@ func (a *application) saveTranslationSettings() {
 	}
 	a.translationNotice = a.tr("Saved locally")
 }
-func (a *application) translationSettingsView(c *ui.Context) {
-	ui.Form(c, func() {
-		ui.Field(c, a.tr("Provider"), func() {
-			ui.Select(c, &a.translationConfig.Provider, []string{"ai", "google", "google-cloud", "youdao", "libretranslate"}).Width(240).AlignSelf(ui.Start).Label(a.tr("Provider"))
+func (a *application) translationSettingsView() {
+	ui.Form(func() {
+		ui.Field(a.tr("Provider"), func() {
+			value := ui.NewSignal(a.translationConfig.Provider)
+			ui.Select(value, []string{"ai", "google", "google-cloud", "youdao", "libretranslate"}).Style(style.Width(240), style.AlignSelf(style.Start)).Label(a.tr("Provider")).OnChange(func() { a.translationConfig.Provider = value.Peek() })
 		})
-		ui.Field(c, a.tr("Target language"), func() {
-			ui.Select(c, &a.translationConfig.Target, []string{"zh-CN", "zh-TW", "en", "ja", "ko", "fr", "de", "es", "pt", "ru"}).Width(240).AlignSelf(ui.Start).Label(a.tr("Target language"))
+		ui.Field(a.tr("Target language"), func() {
+			value := ui.NewSignal(a.translationConfig.Target)
+			ui.Select(value, []string{"zh-CN", "zh-TW", "en", "ja", "ko", "fr", "de", "es", "pt", "ru"}).Style(style.Width(240), style.AlignSelf(style.Start)).Label(a.tr("Target language")).OnChange(func() { a.translationConfig.Target = value.Peek() })
 		})
-		ui.Field(c, a.tr("Endpoint"), func() { ui.TextInput(c, &a.translationConfig.Endpoint).Label(a.tr("Endpoint")) })
-		ui.Field(c, a.tr("Model"), func() { ui.TextInput(c, &a.translationConfig.Model).Label(a.tr("Model")) })
-		ui.Field(c, a.tr("API key"), func() { ui.TextInput(c, &a.translationConfig.Key).Password().Label(a.tr("API key")) })
+		ui.Field(a.tr("Endpoint"), func() {
+			value := ui.NewSignal(a.translationConfig.Endpoint)
+			ui.TextInput(value).Label(a.tr("Endpoint")).OnChange(func() { a.translationConfig.Endpoint = value.Peek() })
+		})
+		ui.Field(a.tr("Model"), func() {
+			value := ui.NewSignal(a.translationConfig.Model)
+			ui.TextInput(value).Label(a.tr("Model")).OnChange(func() { a.translationConfig.Model = value.Peek() })
+		})
+		ui.Field(a.tr("API key"), func() {
+			value := ui.NewSignal(a.translationConfig.Key)
+			ui.TextInput(value).Password(true).Label(a.tr("API key")).OnChange(func() { a.translationConfig.Key = value.Peek() })
+		})
 	})
-	ui.Column(c).Gap(6).Children(func() {
-		ui.Text(c, a.tr("Only explicit translation sends text to the selected provider. Google and Youdao web services are unofficial.")).FontSize(11).TextColor(c.Theme().TextMuted)
-		ui.Text(c, a.tr("Keys are saved locally as plain text with user-only file permissions, not in Keychain.")).FontSize(11).TextColor(c.Theme().TextMuted)
+	ui.Column().Style(style.Gap(6)).Children(func() {
+		ui.Text(a.tr("Only explicit translation sends text to the selected provider. Google and Youdao web services are unofficial.")).Style(style.FontSize(11), style.TextColor(style.Palette.TextMuted))
+		ui.Text(a.tr("Keys are saved locally as plain text with user-only file permissions, not in Keychain.")).Style(style.FontSize(11), style.TextColor(style.Palette.TextMuted))
 	})
-	ui.Row(c).FillWidth().Gap(12).AlignItems(ui.Center).Children(func() {
-		ui.Text(c, a.translationNotice).Grow(1).FontSize(11).TextColor(c.Theme().TextMuted)
-		if ui.Button(c, a.tr("Save")).MinWidth(76).Height(30).Clicked() {
+	ui.Row().Style(style.Width(style.Fill), style.Gap(12), style.Align(style.Center)).Children(func() {
+		ui.Text(func() string { a.uiRevision.Get(); return a.translationNotice }).Style(style.Grow(1), style.FontSize(11), style.TextColor(style.Palette.TextMuted))
+		ui.Button(a.tr("Save")).Style(style.MinWidth(76), style.Height(30)).OnClick(func() {
 			a.saveTranslationSettings()
-		}
+			a.redraw()
+		})
 	})
 }
 func canTranslate(d *document) bool {
@@ -225,7 +238,8 @@ func (a *application) requestTranslation() {
 					win.Update(func() {
 						if a.translationCurrent(d, serial, revision) {
 							d.translation.progress = fmt.Sprintf("%d / %d", p.Completed, p.Total)
-							win.Invalidate()
+
+							a.redraw()
 						}
 					})
 				})
@@ -241,7 +255,7 @@ func (a *application) requestTranslation() {
 						if ctx.Err() == nil {
 							a.translationMessage(a.tr("Translation failed. Check provider settings or try again."))
 						}
-						win.Invalidate()
+						a.redraw()
 						return
 					}
 					if translated.Revision != revision {
@@ -250,10 +264,10 @@ func (a *application) requestTranslation() {
 					d.translation.text = translated.Text
 					d.translation.revision = revision
 					d.translation.mode = 1
-					win.Invalidate()
+					a.redraw()
 				})
 			}()
-			win.Invalidate()
+			a.redraw()
 		})
 	}()
 }
@@ -265,7 +279,11 @@ func (a *application) translationMessage(message string) {
 }
 func (a *application) translationMenuItems() []*mygo.MenuItem {
 	action := func(fn func()) func(*mygo.MenuItem, *mygo.Window) {
-		return func(*mygo.MenuItem, *mygo.Window) { fn(); a.win.Invalidate() }
+		return func(*mygo.MenuItem, *mygo.Window) {
+			fn()
+
+			a.redraw()
+		}
 	}
 	items := []*mygo.MenuItem{
 		{ID: "translate", Label: a.tr("Translate document"), Click: action(a.requestTranslation)},
@@ -307,41 +325,46 @@ func (a *application) syncTranslationMenu() {
 		}
 	}
 }
-func (a *application) translationReader(c *ui.Context, d *document) bool {
+func (a *application) translationReader(d *document) bool {
+	c := ui.Current()
 	state := &d.translation
-	if state.busy {
-		ui.Row(c).Padding(6, 16).Gap(12).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, a.tr("Translating…")+" "+state.progress).FontSize(12).Grow(1)
-			if ui.Button(c, a.tr("Cancel")).Clicked() {
-				cancelTranslation(d)
-			}
-		})
-	}
+
 	if state.mode == 0 || state.text == "" || d.editing || state.revision != translationRevision(d) {
 		return false
 	}
 	state.md.LoadImage = d.md.LoadImage
-	state.md.Theme = &markdown.Theme{FontSize: a.fontSize, LineHeight: a.lineHeight, Link: a.linkColor(c.Theme().Dark), BlockSpacing: 1.1, CodeSize: 1, CodeBlockBackground: c.Theme().Background}
-	ui.Scroll(c).Grow(1).Padding(30, 38).Children(func() {
-		ui.Column(c).FillWidth().MaxWidth(a.preferredTextWidth()).AlignSelf(ui.Center).Gap(20).Children(func() {
+	state.md.Theme = &markdown.Theme{FontSize: a.fontSize, LineHeight: a.lineHeight, Link: a.linkColor(ui.Untrack(c.Theme).Dark), BlockSpacing: 1.1, CodeSize: 1, CodeBlockBackground: style.Palette.Background}
+	ui.ScrollView().Style(style.Grow(1), style.Padding(30, 38)).Children(func() {
+		ui.Column().Style(style.Width(style.Fill), style.MaxWidth(a.preferredTextWidth()), style.AlignSelf(style.Center), style.Gap(20)).Children(func() {
 			if state.mode == 2 {
-				ui.Text(c, a.tr("Original")).Bold()
+				ui.Text(a.tr("Original")).Style(style.FontWeight(style.Bold))
 				// Separate options prevent original and translated render state collision.
 				if d.kind == kindMarkdown {
 					d.md.Theme = state.md.Theme
-					markdown.View(c, d.source, &d.md)
+					markdown.View(d.source, &d.md)
 				} else {
-					ui.Text(c, d.source)
+					ui.Text(d.source)
 				}
-				ui.Divider(c)
-				ui.Text(c, a.tr("Translated")).Bold()
+				ui.Divider()
+				ui.Text(a.tr("Translated")).Style(style.FontWeight(style.Bold))
 			}
+
 			if d.kind == kindMarkdown {
-				markdown.View(c, state.text, &state.md)
+				markdown.View(state.text, &state.md)
 			} else {
-				ui.Text(c, state.text)
+				ui.Text(state.text)
 			}
 		})
 	})
 	return true
+}
+
+func (a *application) translationProgress(d *document) {
+	if d == nil {
+		return
+	}
+	ui.Row().Style(style.Padding(6, 16), style.Gap(12), style.Align(style.Center)).Children(func() {
+		ui.Text(func() string { a.uiRevision.Get(); return a.tr("Translating…") + " " + d.translation.progress }).Style(style.FontSize(12), style.Grow(1))
+		ui.Button(a.tr("Cancel")).OnClick(func() { cancelTranslation(d); a.redraw() })
+	})
 }

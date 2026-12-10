@@ -1,6 +1,7 @@
 package main
 
 import (
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"strings"
 )
@@ -91,7 +92,7 @@ func (a *application) tr(key string) string {
 	}
 	return key // English source text is the fallback.
 }
-func (a *application) languageSettings(c *ui.Context) {
+func (a *application) languageSettings() {
 	labels := []string{a.tr("System")}
 	selected := labels[0]
 	for _, language := range uiLanguages {
@@ -100,8 +101,10 @@ func (a *application) languageSettings(c *ui.Context) {
 			selected = language.name
 		}
 	}
-	ui.Field(c, a.tr("Language"), func() {
-		if ui.Select(c, &selected, labels).Width(240).AlignSelf(ui.Start).Label(a.tr("Language")).Changed() {
+	ui.Field(a.tr("Language"), func() {
+		choice := ui.NewSignal(selected)
+		ui.Select(choice, labels).Style(s.Width(240), s.AlignSelf(s.Start)).Label(a.tr("Language")).OnChange(func() {
+			selected = choice.Peek()
 			a.language = "system"
 			for _, language := range uiLanguages {
 				if language.name == selected {
@@ -112,12 +115,12 @@ func (a *application) languageSettings(c *ui.Context) {
 			a.resolveLanguage()
 			a.storePreferences()
 			a.installMenu()
-			a.win.Invalidate()
+			a.redraw()
 			if a.settings != nil {
 				a.settings.SetTitle(a.tr("Settings"))
 				a.settings.Invalidate()
 			}
-		}
+		})
 	})
 }
 
@@ -210,6 +213,8 @@ func init() {
 		"Automatically check for updates":                                   {"自动检查更新", "自動檢查更新"},
 		"Automatically download updates":                                    {"自动下载更新", "自動下載更新"},
 		"Checks every six hours. Installation always waits for your click.": {"每 6 小时检查一次，下载完成后由你点击安装并重启。", "每 6 小時檢查一次，下載完成後由你點擊安裝並重新啟動。"},
+		"Install stable updates automatically when idle":                    {"空闲时自动安装稳定版更新", "閒置時自動安裝穩定版更新"},
+		"Automatic installation waits five minutes in the background with all documents and dialogs closed. Failures require manual retry.": {"所有文档及对话框关闭、后台空闲 5 分钟后自动安装。失败后需手动重试。", "所有文件及對話框關閉、背景閒置 5 分鐘後自動安裝。失敗後需手動重試。"},
 		"Last checked": {"上次检查", "上次檢查"},
 		"The update is downloaded and verified. Install when you are ready.":             {"更新已下载并通过签名验证，可在方便时安装并重启。", "更新已下載並通過簽章驗證，可在方便時安裝並重新啟動。"},
 		"Download paused. You can try again later.":                                      {"下载已取消，可稍后重新下载。", "下載已取消，可稍後重新下載。"},

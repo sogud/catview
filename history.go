@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -97,7 +98,7 @@ func (a *application) saveHistory() {
 	for _, other := range readerWindows {
 		other.recentFolders = recentHistoryFolders()
 		if other.historyWindow != nil {
-			other.historyWindow.Invalidate()
+			other.redraw()
 		}
 	}
 	if activeReader != nil {
@@ -132,7 +133,8 @@ func (a *application) openHistoryItem(item openedItem, newWindow bool) {
 	if err != nil || info.IsDir() != item.Folder {
 		a.status = a.tr("This history item is no longer available.")
 		a.win.Focus()
-		a.win.Invalidate()
+
+		a.redraw()
 		return
 	}
 	if newWindow {
@@ -166,41 +168,45 @@ func (a *application) showHistory() {
 		a.historyWindow.Focus()
 		return
 	}
-	newWindow := false
-	win := mygo.NewWindow(mygo.WindowOptions{Title: a.tr("Open history"), Width: 680, Height: 520, MinWidth: 500, MinHeight: 320, Content: ui.View(func(c *ui.Context) {
-		ui.Column(c).Fill().Padding(20).Gap(12).Children(func() {
-			ui.Row(c).FillWidth().Gap(12).Children(func() {
-				ui.Checkbox(c, &newWindow, a.tr("Open in a new window"))
-				ui.Box(c).Grow(1)
-				if ui.Button(c, a.tr("Clear history")).Disabled(len(openHistory) == 0).Clicked() {
-					a.clearHistory()
+	newWindow := ui.NewSignal(false)
+	win := mygo.NewWindow(mygo.WindowOptions{Title: a.tr("Open history"), Width: 680, Height: 520, MinWidth: 500, MinHeight: 320, Content: ui.View(func() {
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(20), s.Gap(12)).Children(func() {
+			ui.Dynamic(func() {
+				a.uiRevision.Get()
+				ui.Row().Style(s.Width(s.Fill), s.Gap(12)).Children(func() {
+					ui.Checkbox(newWindow, a.tr("Open in a new window"))
+					ui.Box().Style(s.Grow(1))
+					ui.Button(a.tr("Clear history")).Disabled(len(openHistory) == 0).OnClick(func() {
+						a.clearHistory()
+					})
+				})
+
+				if len(openHistory) == 0 {
+					ui.Text(a.tr("No recent items")).Style(s.TextColor(s.Palette.TextMuted))
 				}
-			})
-			if len(openHistory) == 0 {
-				ui.Text(c, a.tr("No recent items")).TextColor(c.Theme().TextMuted)
-			}
-			ui.Scroll(c).Grow(1).FillWidth().Children(func() {
-				ui.Column(c).FillWidth().Gap(4).Children(func() {
-					for _, entry := range append([]openedItem(nil), openHistory...) {
-						item := entry
-						label := filepath.Base(item.Path)
-						if item.Folder {
-							label = a.tr("Folder") + " · " + label
-						}
-						button := ui.ButtonBase(c).FillWidth().Padding(10).Label(label)
-						button.Children(func() {
-							ui.Column(c).FillWidth().Gap(4).Children(func() {
-								ui.Text(c, label).SingleLine()
-								ui.Text(c, item.Path).FontSize(12).SingleLine().TextColor(c.Theme().TextMuted).Tooltip(item.Path)
-								if !item.Opened.IsZero() {
-									ui.Text(c, item.Opened.Local().Format("2006-01-02 15:04")).FontSize(11).TextColor(c.Theme().TextMuted)
-								}
+				ui.ScrollView().Style(s.Grow(1), s.Width(s.Fill)).Children(func() {
+					ui.Column().Style(s.Width(s.Fill), s.Gap(4)).Children(func() {
+						for _, entry := range append([]openedItem(nil), openHistory...) {
+							item := entry
+							label := filepath.Base(item.Path)
+							if item.Folder {
+								label = a.tr("Folder") + " · " + label
+							}
+							button := ui.ButtonBase().Style(s.Width(s.Fill), s.Padding(10)).Label(label)
+							button.Children(func() {
+								ui.Column().Style(s.Width(s.Fill), s.Gap(4)).Children(func() {
+									ui.Text(label).Style(s.SingleLine(true))
+									ui.Text(item.Path).Style(s.FontSize(12), s.SingleLine(true), s.TextColor(s.Palette.TextMuted)).Tooltip(item.Path)
+									if !item.Opened.IsZero() {
+										ui.Text(item.Opened.Local().Format("2006-01-02 15:04")).Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted))
+									}
+								})
 							})
-						})
-						if button.Clicked() {
-							a.openHistoryItem(item, newWindow)
+							button.OnClick(func() {
+								a.openHistoryItem(item, newWindow.Peek())
+							})
 						}
-					}
+					})
 				})
 			})
 		})

@@ -3,9 +3,12 @@ package main
 import (
 	"fmt"
 	"path/filepath"
+	"strings"
 
 	"github.com/egoist/mygo"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/ui/editor"
 )
 
 var closeTabGlyph = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="m3 3 6 6M9 3 3 9"/></svg>`))
@@ -13,75 +16,162 @@ var closeTabGlyph = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/s
 var editTabGlyph = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="m12.5 3.5 4 4M3 17l1-5L13.5 2.5a2.8 2.8 0 0 1 4 4L8 16z"/></svg>`))
 var finishEditGlyph = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="m4 10 4 4 8-9"/></svg>`))
 
-func (a *application) documentPane(c *ui.Context) {
-	ui.Column(c).Fill().AlignItems(ui.Stretch).Background(c.Theme().Background).Children(func() {
-		if len(a.tabs) > 0 {
-			a.tabBar(c)
-		} else if !a.sidebarVisible {
-			a.toolbar(c)
+// The reader only remounts when its content or options change. Updating a
+// folder, menu, or status notice must not unmount an editor or web preview.
+type readerViewKey struct {
+	doc                                                               *document
+	path, errorText, source, readFont, codeFont, language, colorTheme string
+	code, formatted                                                   *editor.State
+	native                                                            *nativePreview
+	pdf, html, epub                                                   *mygo.WebView
+	table                                                             *tablePreview
+	fontSize, lineHeight, imageZoom                                   float32
+	width, codeTheme, imageIndex, translationMode, accent             int
+	translated                                                        string
+	flags                                                             uint16
+	dark                                                              bool
+}
+
+func (a *application) readerKey(c *ui.Context) readerViewKey {
+	a.uiRevision.Get()
+	k := readerViewKey{doc: a.doc, language: a.language, colorTheme: a.colorTheme, accent: a.accentIndex, dark: c.Theme().Dark}
+	d := a.doc
+	if a.fileOperation {
+		k.flags |= 1
+	}
+	if d == nil {
+		return k
+	}
+	k.path, k.errorText, k.source = d.path, d.previewError, d.source
+	k.code, k.formatted, k.table = d.code, d.formatted, d.table
+	k.native, k.pdf, k.html, k.epub = a.native, a.pdf, a.htmlView, a.epubView
+	k.fontSize, k.lineHeight, k.readFont, k.codeFont, k.width, k.codeTheme = a.fontSize, a.lineHeight, a.readingFont, a.codeFont, a.readingWidth, a.markdownCodeMode
+	k.imageIndex, k.imageZoom = d.imageIndex, d.imageZoom
+	k.translationMode, k.translated = d.translation.mode, d.translation.text
+	for i, v := range []bool{d.loading, d.editing, d.showSource, d.systemPreview, d.htmlRich, d.imageAnimated} {
+		if v {
+			k.flags |= 2 << i
 		}
-		a.reader(c)
+	}
+	return k
+}
+
+func (a *application) documentPane() {
+	c := ui.Current()
+	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Stretch), s.Background(s.Palette.Background)).Children(func() {
+		type tabsKey struct {
+			paths                                    string
+			current                                  *document
+			sidebar, editing, blocked, canEdit, dark bool
+			language                                 string
+		}
+		ui.DynamicOn(func() tabsKey {
+			a.uiRevision.Get()
+			var paths strings.Builder
+			for _, d := range a.tabs {
+				paths.WriteString(d.path)
+				paths.WriteByte(0)
+			}
+			return tabsKey{paths.String(), a.doc, a.sidebarVisible, a.doc != nil && a.doc.editing, a.fileOperation || a.closePrompt || a.closeBatch || a.doc != nil && a.doc.saving, a.doc.canEdit(), c.Theme().Dark, a.language}
+		}, func(k tabsKey) {
+			if len(a.tabs) > 0 {
+				a.tabBar()
+			} else if !k.sidebar {
+				a.toolbar()
+			}
+		})
+		ui.DynamicOn(func() *document {
+			a.uiRevision.Get()
+			if a.doc != nil && a.doc.translation.busy {
+				return a.doc
+			}
+			return nil
+		}, func(d *document) {
+			if d != nil {
+				a.translationProgress(d)
+			}
+		})
+		ui.DynamicOn(func() readerViewKey { return a.readerKey(c) }, func(readerViewKey) { a.reader() })
+		ui.Effect(func() {
+			a.uiRevision.Get()
+			if d := a.doc; d != nil && d.code != nil {
+				d.code.Version()
+			}
+			a.syncMenu()
+		})
 	})
 }
 
-func (a *application) tabBar(c *ui.Context) {
-	original := c.Theme()
-	t := windowChromeTheme(original.Dark)
-	c.SetTheme(t)
-	defer c.SetTheme(original)
-	var closing *document
+func (a *application) tabBar() {
+	c := ui.Current()
+	t := windowChromeTheme(ui.Untrack(c.Theme).Dark)
 	revealActive := a.tabRevealDocument != a.doc
 	a.tabRevealDocument = a.doc
-	height := max(float32(32), c.TitleBar().Height)
-	ui.Row(c).Height(height).FillWidth().DragWindow().Background(t.Background).Children(func() {
+	height := max(float32(32), c.TitleBar().Peek().Height)
+
+	ui.Row().Style(s.Height(func() float32 { return max(float32(32), c.TitleBar().Get().Height) }), s.Width(s.Fill), s.Background(t.Background)).DragWindow().Children(func() {
 		if !a.sidebarVisible {
-			ui.Row(c).Width(c.TitleBar().Left+46).Height(height).Padding(0, 4, 0, c.TitleBar().Left+8).AlignItems(ui.Center).Children(func() {
-				if ui.Button(c, "").Size(28, 28).Padding(0).Center().Label(a.tr("Show sidebar")).Children(func() { ui.Icon(c, sidebarGlyph).FontSize(18) }).Clicked() {
+			ui.Row().Style(s.Width(c.TitleBar().Peek().Left+46), s.Height(height), s.Padding(0, 4, 0, c.TitleBar().Peek().Left+8), s.Align(s.Center)).Children(func() {
+				ui.Button("").Style(s.Width(28), s.Height(28), s.Padding(0), s.Align(s.Center), s.Justify(s.Center)).Label(a.tr("Show sidebar")).Children(func() { ui.Icon(sidebarGlyph).Style(s.FontSize(18)) }).OnClick(func() {
 					a.toggleSidebar()
-				}
+				})
 			})
 		}
-		ui.ScrollHorizontal(c).Height(height).Grow(1).Children(func() {
-			tabs := ui.TabsBase(c, &a.activeTab, len(a.tabs))
-			tabs.List.Gap(0).Children(func() {
-				for i, d := range a.tabs {
-					tab := ui.Row(c).Key(d.path).Width(190).Height(height).Padding(0, 8).Gap(4).AlignItems(ui.Center)
+
+		ui.ScrollView().Style(s.Direction(s.Horizontal), s.Overflow(s.ScrollX), s.Height(height), s.Grow(1)).Children(func() {
+			selected := ui.NewSignal(a.activeTab)
+			tabs := ui.TabsBase(selected)
+
+			tabs.List.Style(s.Gap(0)).Children(func() {
+				for _, d := range a.tabs {
+					tab := ui.Row().Key(d.path).Style(s.Width(190), s.Height(height), s.Padding(0, 8), s.Gap(4), s.Align(s.Center))
 					if d == a.doc {
-						tab.Background(t.Background)
+						tab.Style(s.Background(t.Background))
 						if revealActive {
-							tab.ScrollIntoView()
+							c.Post(func() { tab.ScrollIntoView(ui.ScrollIntoViewOptions{}) })
 						}
 					} else {
-						tab.Background(t.Surface)
+						tab.Style(s.Background(t.Surface))
 					}
 					tab.ContextMenu(func(m *ui.Menu) { a.tabContextMenu(m, d) })
 					tab.Children(func() {
-						tabs.Tab(i).Grow(1).MinWidth(0).Height(height).Padding(0, 2).AlignItems(ui.Center).Label(filepath.Base(d.path)).Tooltip(d.path).Children(func() {
-							name := filepath.Base(d.path)
-							if documentModified(d) {
-								name = "• " + name
-							}
-							ui.Text(c, name).SingleLine().Grow(1).MinWidth(0)
+						tabs.Tab().Style(s.Grow(1), s.MinWidth(0), s.Height(height), s.Padding(0, 2), s.Align(s.Center)).Label(filepath.Base(d.path)).Tooltip(d.path).Children(func() {
+							ui.Text(func() string {
+								a.uiRevision.Get()
+								if d.code != nil {
+									d.code.Version()
+								}
+								name := filepath.Base(d.path)
+								if documentModified(d) {
+									return "• " + name
+								}
+								return name
+							}).Style(s.SingleLine(true), s.Grow(1), s.MinWidth(0))
 						})
 						// A sibling button remains independently accessible and cannot
 						// select a tab when the user only means to close it.
-						close := ui.ButtonBase(c).Size(22, 22).Padding(0).Center().Radius(4).
+						close := ui.ButtonBase().Style(s.Width(22), s.Height(22), s.Padding(0), s.Align(s.Center), s.Justify(s.Center), s.Radius(4)).
 							Label(a.tr("Close tab") + " " + filepath.Base(d.path)).Tooltip(a.tr("Close tab"))
-						if close.Hovered() {
-							close.Background(t.SurfaceHover)
-						}
-						close.Children(func() { ui.Icon(c, closeTabGlyph).FontSize(12) })
-						if close.Clicked() {
-							closing = d
-						}
+
+						close.Style(s.Hover(s.Background(t.SurfaceHover)))
+						close.Children(func() { ui.Icon(closeTabGlyph).Style(s.FontSize(12)) })
+
+						close.OnClick(func() {
+							a.requestCloseTab(d, false)
+						})
 					})
 				}
 			})
-			if tabs.List.Changed() && a.activeTab >= 0 && a.activeTab < len(a.tabs) {
-				a.loadSerial++
-				a.activateDocument(a.tabs[a.activeTab])
-			}
+
+			tabs.List.OnChange(func() {
+				i := selected.Peek()
+				if i >= 0 && i < len(a.tabs) {
+					a.loadSerial++
+					a.activateDocument(a.tabs[i])
+				}
+			})
 		})
+
 		if d := a.doc; d != nil && d.kind != kindText && d.canEdit() {
 			label := a.tr("Edit file")
 			glyph := editTabGlyph
@@ -89,22 +179,19 @@ func (a *application) tabBar(c *ui.Context) {
 				label = a.tr("Finish editing")
 				glyph = finishEditGlyph
 			}
-			ui.Row(c).Shrink(0).Height(height).Padding(0, 8).AlignItems(ui.Center).Children(func() {
-				button := ui.ButtonBase(c).Size(26, 26).Padding(0).Center().Radius(4).Label(label).Disabled(d.saving || a.fileOperation || a.closePrompt || a.closeBatch).Tooltip(label + " (⌘E)")
-				if button.Hovered() {
-					button.Background(t.SurfaceHover)
-				}
-				button.Children(func() { ui.Icon(c, glyph).FontSize(16) })
-				if button.Clicked() {
+
+			ui.Row().Style(s.NoShrink(true), s.Height(height), s.Padding(0, 8), s.Align(s.Center)).Children(func() {
+				button := ui.ButtonBase().Style(s.Width(26), s.Height(26), s.Padding(0), s.Align(s.Center), s.Justify(s.Center), s.Radius(4)).Label(label).Disabled(d.saving || a.fileOperation || a.closePrompt || a.closeBatch).Tooltip(label + " (⌘E)")
+
+				button.Style(s.Hover(s.Background(t.SurfaceHover)))
+				button.Children(func() { ui.Icon(glyph).Style(s.FontSize(16)) })
+				button.OnClick(func() {
 					a.toggleEditing()
-				}
+				})
 			})
 		}
 
 	})
-	if closing != nil {
-		a.requestCloseTab(closing, false)
-	}
 }
 
 func documentModified(d *document) bool {
@@ -142,7 +229,8 @@ func (a *application) activateDocument(d *document) {
 	}
 	a.restoreSelectedFileRow()
 	a.installMenu()
-	a.win.Invalidate()
+
+	a.redraw()
 }
 
 func (a *application) removeTab(d *document) {
@@ -173,7 +261,8 @@ func (a *application) removeTab(d *document) {
 				}
 			}
 		}
-		a.win.Invalidate()
+
+		a.redraw()
 		return
 	}
 }
@@ -223,7 +312,7 @@ func (a *application) closeTabThen(d *document, done func(bool)) {
 		if err == nil && res.Button == 0 {
 			newDigest, err = safeSaveText(d.path, digest, mode, content)
 		}
-		win.Update(func() {
+		a.updateUI(win, func() {
 			a.closePrompt = false
 			d.saving = false
 			if err != nil {
@@ -266,9 +355,9 @@ func (a *application) tabContextMenu(m *ui.Menu, target *document) {
 		return
 	}
 	disabled := a.fileOperation || a.closePrompt || a.closeBatch
-	if m.Item(a.tr("Close tab")).Disabled(disabled).Chosen() {
+	m.Item(a.tr("Close tab")).Disabled(disabled).OnClick(func() {
 		a.requestCloseTab(target, false)
-	}
+	})
 	for _, op := range []struct {
 		label       string
 		mode        int
@@ -276,7 +365,7 @@ func (a *application) tabContextMenu(m *ui.Menu, target *document) {
 	}{
 		{"Close other tabs", 0, len(a.tabs) < 2}, {"Close tabs to the left", 1, index == 0}, {"Close tabs to the right", 2, index == len(a.tabs)-1}, {"Close all tabs", 3, false},
 	} {
-		if m.Item(a.tr(op.label)).Disabled(disabled || op.unavailable).Chosen() {
+		m.Item(a.tr(op.label)).Disabled(disabled || op.unavailable).OnClick(func() {
 			var closing []*document
 			for i, d := range a.tabs {
 				if op.mode == 3 || op.mode == 0 && d != target || op.mode == 1 && i < index || op.mode == 2 && i > index {
@@ -284,15 +373,15 @@ func (a *application) tabContextMenu(m *ui.Menu, target *document) {
 				}
 			}
 			a.closeTabs(closing)
-		}
+		})
 	}
 	m.Separator()
-	if m.Item(a.tr("Copy path")).Chosen() {
+	m.Item(a.tr("Copy path")).OnClick(func() {
 		mygo.Clipboard.WriteText(target.path)
-	}
-	if m.Item(a.tr("Show in Finder")).Chosen() {
+	})
+	m.Item(a.tr("Show in Finder")).OnClick(func() {
 		mygo.Shell.ShowItemInFolder(target.path)
-	}
+	})
 }
 
 func (a *application) closeTabs(documents []*document) {

@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -41,7 +42,7 @@ func (a *application) loadDocument(target *document) {
 		if ctx.Err() != nil {
 			return
 		}
-		win.Update(func() {
+		a.updateUI(win, func() {
 			if ctx.Err() != nil {
 				return
 			}
@@ -188,22 +189,22 @@ func (a *application) openDocumentPreview(d *document) {
 	}
 }
 
-func (a *application) previewMessage(c *ui.Context, d *document) bool {
+func (a *application) previewMessage(d *document) bool {
 	if d.loading {
-		ui.Column(c).Grow(1).Center().Gap(12).Children(func() {
-			ui.Text(c, a.tr("Opening preview…")).TextColor(c.Theme().TextMuted)
-			ui.Text(c, filepath.Base(d.path)).SingleLine()
+		ui.Column().Style(s.Grow(1), s.Align(s.Center), s.Justify(s.Center), s.Gap(12)).Children(func() {
+			ui.Text(a.tr("Opening preview…")).Style(s.TextColor(s.Palette.TextMuted))
+			ui.Text(filepath.Base(d.path)).Style(s.SingleLine(true))
 		})
 		return true
 	}
 	if d.previewError == "" {
 		return false
 	}
-	ui.Column(c).Grow(1).Center().Gap(12).Padding(28).Children(func() {
-		ui.Text(c, a.tr("Preview unavailable")).FontSize(19).Bold()
-		ui.Text(c, d.previewError).MaxWidth(520).TextColor(c.Theme().TextMuted)
-		ui.Row(c).Gap(8).Children(func() {
-			if ui.Button(c, a.tr("Try again")).Clicked() {
+	ui.Column().Style(s.Grow(1), s.Align(s.Center), s.Justify(s.Center), s.Gap(12), s.Padding(28)).Children(func() {
+		ui.Text(a.tr("Preview unavailable")).Style(s.FontSize(19), s.FontWeight(s.Bold))
+		ui.Text(d.previewError).Style(s.MaxWidth(520), s.TextColor(s.Palette.TextMuted))
+		ui.Row().Style(s.Gap(8)).Children(func() {
+			ui.Button(a.tr("Try again")).OnClick(func() {
 				a.closeNativePreview()
 				a.closeHTMLPreview()
 				d.imageIndex = 0
@@ -213,33 +214,34 @@ func (a *application) previewMessage(c *ui.Context, d *document) bool {
 				} else {
 					a.loadDocument(d)
 				}
-			}
-			if ui.Button(c, a.tr("Open in default app")).Clicked() {
+			})
+			ui.Button(a.tr("Open in default app")).OnClick(func() {
 				go func() {
 					if err := mygo.Shell.OpenPath(d.path); err != nil {
-						a.win.Update(func() { a.status = "无法打开：" + err.Error() })
+						a.updateUI(a.win, func() { a.status = "无法打开：" + err.Error() })
 					}
 				}()
-			}
-			if ui.Button(c, a.tr("Show in Finder")).Clicked() {
+			})
+			ui.Button(a.tr("Show in Finder")).OnClick(func() {
 				mygo.Shell.ShowItemInFolder(d.path)
-			}
+			})
 		})
 	})
 	return true
 }
 
-func (a *application) imageView(c *ui.Context, d *document) {
+func (a *application) imageView(d *document) {
 	if d.picture == nil {
 		return
 	}
+
 	if d.imageZoom == 0 {
-		ui.Image(c, d.picture).Fill().Fit(ui.Contain).Padding(22)
+		ui.Image(func() ui.ImageSource { return d.picture }).Fit(ui.Contain).Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(22))
 		return
 	}
 	w, h := ui.ImageSize(d.picture)
-	ui.ScrollBoth(c).Fill().TrackScroll(&d.imageScroll).Children(func() {
-		ui.Image(c, d.picture).Size(w*d.imageZoom, h*d.imageZoom).MinWidth(w * d.imageZoom).MinHeight(h * d.imageZoom).Fit(ui.Contain)
+	ui.ScrollView().Style(s.Overflow(s.ScrollBoth), s.Width(s.Fill), s.Height(s.Fill)).TrackScroll(&d.imageScroll).Children(func() {
+		ui.Image(func() ui.ImageSource { return d.picture }).Fit(ui.Contain).Style(s.Width(w*d.imageZoom), s.Height(h*d.imageZoom), s.MinWidth(w*d.imageZoom), s.MinHeight(h*d.imageZoom))
 	})
 }
 
@@ -253,7 +255,8 @@ func (a *application) zoomImage(scale float32) {
 		page := a.htmlView.Page()
 		go page.Eval(fmt.Sprintf("window.catviewImageZoom && window.catviewImageZoom(%g)", scale))
 	}
-	a.win.Invalidate()
+
+	a.redraw()
 }
 
 func (a *application) adjustContentSize(delta float32) {
@@ -288,7 +291,7 @@ func (a *application) startFileRefresh() {
 			case <-ctx.Done():
 				return
 			case <-tick.C:
-				win.Update(func() {
+				a.updateUI(win, func() {
 					if ctx.Err() == nil {
 						a.checkCurrentFile(ctx)
 					}
@@ -308,7 +311,7 @@ func (a *application) checkCurrentFile(ctx context.Context) {
 	win := a.win
 	go func() {
 		current, err := os.Lstat(path)
-		win.Update(func() {
+		a.updateUI(win, func() {
 			a.fileRefreshBusy = false
 			if ctx.Err() != nil || a.doc != d || d.path != path || d.fileInfo != previous || d.loading || (d.editing && d.kind != kindText) || d.saving || documentModified(d) || a.fileOperation || a.closePrompt || a.closeBatch {
 				return
@@ -330,7 +333,8 @@ func (a *application) checkCurrentFile(ctx context.Context) {
 				a.pdf = nil
 			}
 			a.loadDocument(d)
-			win.Invalidate()
+
+			a.redraw()
 		})
 	}()
 }

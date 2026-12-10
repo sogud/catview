@@ -415,7 +415,7 @@ func (a *application) openHTMLPreview(d *document) {
 		})
 	}
 	a.htmlView.Page().LoadHTML(html, "")
-	a.win.Invalidate()
+	a.redraw()
 }
 
 func (a *application) closeHTMLPreview() {

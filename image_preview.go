@@ -44,7 +44,7 @@ func (a *application) changeImagePage(delta int) {
 	d.imageScroll = ui.ScrollState{}
 	a.loadDocument(d)
 	a.installMenu()
-	a.win.Invalidate()
+	a.redraw()
 }
 
 // WebKit renders SVG in an image context: no document scripts, navigation or

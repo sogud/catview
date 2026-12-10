@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/egoist/mygo"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -20,11 +21,9 @@ const (
 )
 
 type tablePreview struct {
-	columns   []ui.TableColumn
-	rows      [][]string
-	notice    string
-	state     ui.ListState
-	selection ui.Selection[int]
+	columns []ui.TableColumn
+	rows    [][]string
+	notice  string
 }
 
 func readDelimited(ctx context.Context, source string, tab bool) (*tablePreview, error) {
@@ -58,7 +57,7 @@ func readDelimited(ctx context.Context, source string, tab bool) (*tablePreview,
 		width = max(width, len(row))
 		t.rows = append(t.rows, row)
 	}
-	t.columns = []ui.TableColumn{{Title: "", ID: "row", Width: 56, RowHeader: true, Fixed: true, Align: ui.End}}
+	t.columns = []ui.TableColumn{{Title: "", ID: "row", Width: 56, RowHeader: true, Fixed: true, Align: s.End}}
 	for i := 0; i < width; i++ {
 		name := columnName(i)
 		t.columns = append(t.columns, ui.TableColumn{Title: name, ID: name, Width: 160, MinWidth: 64, MaxWidth: 800})
@@ -87,35 +86,33 @@ func (t *tablePreview) cell(row, column int) string {
 	return t.rows[row][column-1]
 }
 
-func (a *application) tableView(c *ui.Context, d *document) {
+func (a *application) tableView(d *document) {
 	t := d.table
 	if t == nil {
 		return
 	}
 	if d.showSource && d.code != nil {
-		a.codeView(c, d)
+		a.codeView(d)
 		return
 	}
+
 	if t.notice != "" {
-		ui.Text(c, a.tr(t.notice)).Padding(10, 16).TextColor(c.Theme().TextMuted)
+		ui.Text(a.tr(t.notice)).Style(s.Padding(10, 16), s.TextColor(s.Palette.TextMuted))
 	}
 	if len(t.rows) == 0 {
-		a.infoView(c, a.tr("Empty table"), "")
+		a.infoView(a.tr("Empty table"), "")
 		return
 	}
-	t.state.Selection = &t.selection
-	t.state.CellSelect, t.state.DragSelect = true, true
-	t.state.CellMenu = func(m *ui.Menu, row, col int) {
-		if m.Item(a.tr("Copy cell")).Chosen() {
-			mygo.Clipboard.WriteText(t.cell(row, col))
-		}
+	rows := make([]int, len(t.rows))
+	for i := range rows {
+		rows[i] = i
 	}
-	ui.Table(c, &t.state, t.columns, len(t.rows), func(row, col int) {
+	ui.Table(rows, func(i int) int { return i }, t.columns, func(row, col int) {
 		value := t.cell(row, col)
-		// Multiline cells remain one row tall; their complete value is in the
-		// tooltip and copy action, so a quoted newline never hides later rows.
-		ui.Text(c, strings.ReplaceAll(value, "\n", " ↵ ")).SingleLine().Tooltip(value).Padding(5, 8)
-	}).Grow(1).FillWidth()
+		ui.Text(strings.ReplaceAll(value, "\n", " ↵ ")).Style(s.SingleLine(true), s.Padding(5, 8)).Tooltip(value)
+	}).SelectMany(ui.NewSet[int]()).DragSelect().CellSelect(ui.NewSignal(ui.ColumnRange{})).CellMenu(func(m *ui.Menu, row, col int) {
+		m.Item(a.tr("Copy cell")).OnClick(func() { mygo.Clipboard.WriteText(t.cell(row, col)) })
+	}).Style(s.Grow(1), s.Width(s.Fill))
 }
 
 func readZIPCatalog(ctx context.Context, path string) (*tablePreview, error) {
@@ -131,8 +128,8 @@ func readZIPCatalog(ctx context.Context, path string) (*tablePreview, error) {
 	t.columns = []ui.TableColumn{
 		{Title: "", ID: "row", Width: 56, RowHeader: true, Fixed: true},
 		{Title: "Name", ID: "name", Width: 420, MinWidth: 120},
-		{Title: "Size", ID: "size", Width: 120, Align: ui.End},
-		{Title: "Compressed", ID: "compressed", Width: 120, Align: ui.End},
+		{Title: "Size", ID: "size", Width: 120, Align: s.End},
+		{Title: "Compressed", ID: "compressed", Width: 120, Align: s.End},
 	}
 	for _, f := range z.File {
 		if err := ctx.Err(); err != nil {

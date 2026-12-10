@@ -102,7 +102,7 @@ func restoreReaderSession() bool {
 				break
 			}
 		}
-		a.win.Invalidate()
+		a.redraw()
 	}
 	if len(windows) == 0 {
 		newReaderWindow("", false)

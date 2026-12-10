@@ -8,28 +8,29 @@ import (
 	"strings"
 
 	"github.com/egoist/mygo"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 func (a *application) fileContextMenu(m *ui.Menu, path string) {
 	isDir := a.knownFolders[path]
-	if m.Item(a.tr("Open")).Chosen() {
+	m.Item(a.tr("Open")).OnClick(func() {
 		if isDir {
-			a.fileOutline.Open.Add(path)
+			a.expanded.Add(path)
 		} else {
 			a.openDocument(path)
 		}
-	}
-	if m.Item(a.tr("Open with default app")).Chosen() {
+	})
+	m.Item(a.tr("Open with default app")).OnClick(func() {
 		go func() {
 			if err := mygo.Shell.OpenPath(path); err != nil {
-				a.win.Update(func() { a.fileError(err) })
+				a.updateUI(a.win, func() { a.fileError(err) })
 			}
 		}()
-	}
-	if m.Item(a.tr("Show in Finder")).Chosen() {
+	})
+	m.Item(a.tr("Show in Finder")).OnClick(func() {
 		mygo.Shell.ShowItemInFolder(path)
-	}
+	})
 	m.Separator()
 	parent := filepath.Dir(path)
 	if isDir {
@@ -38,33 +39,33 @@ func (a *application) fileContextMenu(m *ui.Menu, path string) {
 	a.newItemMenu(m, parent)
 	m.Separator()
 	protected := isDir && path == a.root
-	if m.Item(a.tr("Rename…")).Disabled(protected || a.fileOperation).Chosen() {
+	m.Item(a.tr("Rename…")).Disabled(protected || a.fileOperation).OnClick(func() {
 		a.renameItem(path)
-	}
-	if m.Item(a.tr("Move to Trash…")).Disabled(protected || a.fileOperation).Chosen() {
+	})
+	m.Item(a.tr("Move to Trash…")).Disabled(protected || a.fileOperation).OnClick(func() {
 		a.trashItem(path)
-	}
+	})
 	m.Separator()
-	if m.Item(a.tr("Refresh folders")).Chosen() {
+	m.Item(a.tr("Refresh folders")).OnClick(func() {
 		a.refreshTree()
-	}
+	})
 }
 
 func (a *application) folderContextMenu(m *ui.Menu, parent string) {
 	a.newItemMenu(m, parent)
 	m.Separator()
-	if m.Item(a.tr("Refresh folders")).Chosen() {
+	m.Item(a.tr("Refresh folders")).OnClick(func() {
 		a.refreshTree()
-	}
+	})
 }
 
 func (a *application) newItemMenu(m *ui.Menu, parent string) {
-	if m.Item(a.tr("New file…")).Disabled(a.fileOperation).Chosen() {
+	m.Item(a.tr("New file…")).Disabled(a.fileOperation).OnClick(func() {
 		a.createItem(parent, false)
-	}
-	if m.Item(a.tr("New folder…")).Disabled(a.fileOperation).Chosen() {
+	})
+	m.Item(a.tr("New folder…")).Disabled(a.fileOperation).OnClick(func() {
 		a.createItem(parent, true)
-	}
+	})
 }
 
 func (a *application) fileError(err error) {
@@ -119,40 +120,37 @@ func (a *application) nameItem(title, initial, parent string, submit func(string
 		return
 	}
 	a.fileOperation = true
-	name, problem := initial, ""
-	selectName := true
+	a.redraw()
+	name, problem := ui.NewSignal(initial), ui.NewSignal("")
 	var win *mygo.Window
 	win = mygo.NewWindow(mygo.WindowOptions{
 		Title: a.tr(title), Width: 440, Height: 210, MinWidth: 400, MinHeight: 210,
-		Content: ui.View(func(c *ui.Context) {
-			c.SetTheme(a.theme(c))
-			ui.Column(c).Fill().Padding(20).Gap(12).Background(c.Theme().Background).Children(func() {
-				ui.Text(c, parent).SingleLine().TextColor(c.Theme().TextMuted).Tooltip(parent)
-				input := ui.TextInput(c, &name).FillWidth().Label(a.tr("Name")).AutoFocus()
-				if selectName {
-					input.SetTextSelection(0, len([]rune(name)))
-					selectName = false
-				}
-				if problem != "" {
-					ui.Text(c, problem).FontSize(12).TextColor(c.Theme().Danger)
-				}
-				ui.Spacer(c)
-				ui.Row(c).FillWidth().Gap(8).Justify(ui.End).Children(func() {
-					if ui.Button(c, a.tr("Cancel")).MinWidth(76).Height(30).Clicked() || c.Shortcut(0, ui.KeyEscape) {
-						win.Close()
+		Content: ui.View(func() {
+			c := ui.Current()
+			c.SetTheme(a.theme())
+			ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(20), s.Gap(12), s.Background(s.Palette.Background)).Children(func() {
+				ui.Text(parent).Style(s.SingleLine(true), s.TextColor(s.Palette.TextMuted)).Tooltip(parent)
+
+				confirm := func() {
+					value := name.Peek()
+					if err := validItemName(value); err != nil {
+						problem.Set(a.tr(err.Error()))
+						return
 					}
-					if ui.Button(c, a.tr("Confirm")).MinWidth(76).Height(30).Clicked() || input.Submitted() {
-						if err := validItemName(name); err != nil {
-							problem = a.tr(err.Error())
-							return
-						}
-						if err := submit(name); err != nil {
-							a.fileError(err)
-							problem = a.status
-							return
-						}
-						win.Close()
+					if err := submit(value); err != nil {
+						a.fileError(err)
+						problem.Set(a.status)
+						return
 					}
+					win.Close()
+				}
+				ui.TextInput(name).SetTextSelection(0, len([]rune(initial))).OnSubmit(confirm).Style(s.Width(s.Fill)).Label(a.tr("Name")).AutoFocus()
+				ui.Show(func() bool { return problem.Get() != "" }, func() { ui.Text(problem).Style(s.FontSize(12), s.TextColor(s.Palette.Danger)) })
+				ui.Shortcut(0, ui.KeyEscape, func() { win.Close() })
+				ui.Spacer()
+				ui.Row().Style(s.Width(s.Fill), s.Gap(8), s.Justify(s.End)).Children(func() {
+					ui.Button(a.tr("Cancel")).Style(s.MinWidth(76), s.Height(30)).OnClick(func() { win.Close() })
+					ui.Button(a.tr("Confirm")).Style(s.MinWidth(76), s.Height(30)).OnClick(confirm)
 				})
 			})
 		}),
@@ -161,7 +159,8 @@ func (a *application) nameItem(title, initial, parent string, submit func(string
 	win.OnClosed(func() {
 		a.filePrompt = nil
 		a.fileOperation = false
-		a.win.Invalidate()
+
+		a.redraw()
 	})
 }
 
@@ -196,10 +195,10 @@ func (a *application) createItem(parent string, folder bool) {
 		if a.rootIsFile {
 			a.setRoot(parent, true)
 		}
-		a.fileOutline.Open.Add(parent)
+		a.expanded.Add(parent)
 		a.refreshTree()
 		if folder {
-			a.fileOutline.Open.Add(path)
+			a.expanded.Add(path)
 		} else {
 			a.openDocument(path)
 		}
@@ -274,9 +273,9 @@ func (a *application) renameItem(path string) {
 			}
 		}
 		for folder := range a.knownFolders {
-			if withinItem(path, folder) && a.fileOutline.Open.Has(folder) {
-				a.fileOutline.Open.Remove(folder)
-				a.fileOutline.Open.Add(destination + strings.TrimPrefix(folder, path))
+			if withinItem(path, folder) && a.expanded.Has(folder) {
+				a.expanded.Set(folder, false)
+				a.expanded.Add(destination + strings.TrimPrefix(folder, path))
 			}
 		}
 		var reopen []string
@@ -317,6 +316,7 @@ func (a *application) trashItem(path string) {
 		return
 	}
 	a.fileOperation = true
+	a.redraw()
 	tr := a.translatorForUI()
 	go func() {
 		result, err := mygo.Dialog.Message(mygo.MessageOptions{
@@ -325,7 +325,7 @@ func (a *application) trashItem(path string) {
 			Detail:  tr("The item and its contents can be restored from the Trash."),
 			Buttons: []string{tr("Cancel"), tr("Move to Trash")}, DefaultButton: 0, CancelButton: 0,
 		})
-		a.win.Update(func() {
+		a.updateUI(a.win, func() {
 			if err != nil || result.Button != 1 {
 				a.fileOperation = false
 				if err != nil {
@@ -341,7 +341,7 @@ func (a *application) trashItem(path string) {
 			// Shell.TrashItem uses the system recoverable Trash, never unlink/remove.
 			go func() {
 				err := mygo.Shell.TrashItem(path)
-				a.win.Update(func() {
+				a.updateUI(a.win, func() {
 					a.fileOperation = false
 					if err != nil {
 						a.fileError(err)

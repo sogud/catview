@@ -32,11 +32,13 @@ var releaseVersion = func() string {
 }()
 
 type updatePreferences struct {
-	AutomaticChecks    bool      `json:"automatic_checks"`
-	AutomaticDownloads bool      `json:"automatic_downloads"`
-	LastChecked        time.Time `json:"last_checked,omitempty"`
-	NextCheck          time.Time `json:"next_check,omitempty"`
-	RetryAfter         time.Time `json:"retry_after,omitempty"`
+	AutomaticChecks      bool      `json:"automatic_checks"`
+	AutomaticDownloads   bool      `json:"automatic_downloads"`
+	AutomaticInstalls    bool      `json:"automatic_installs"`
+	LastAutomaticAttempt string    `json:"last_automatic_attempt,omitempty"`
+	LastChecked          time.Time `json:"last_checked,omitempty"`
+	NextCheck            time.Time `json:"next_check,omitempty"`
+	RetryAfter           time.Time `json:"retry_after,omitempty"`
 }
 
 type updateController struct {
@@ -49,10 +51,14 @@ type updateController struct {
 	source            *preparedUpdate
 	cacheDir          string
 	cancel, stop      context.CancelFunc
+	idleSince         time.Time
 }
 
 func (a *application) startUpdates() {
 	u := a.updates
+	if notice := catViewUpdateRecoveryNotice(); notice != "" {
+		u.phase, u.detail, u.notice = "error", notice, true
+	}
 	u.prefs = updatePreferences{AutomaticChecks: true, AutomaticDownloads: true}
 	if dir, err := mygo.App.Path(mygo.PathUserData); err == nil {
 		if data, err := os.ReadFile(filepath.Join(dir, "updates.json")); err == nil {
@@ -62,8 +68,10 @@ func (a *application) startUpdates() {
 	if dir, err := mygo.App.Path(mygo.PathCache); err == nil {
 		u.cacheDir = filepath.Join(dir, "updates")
 	}
+	nextPoll := time.Time{}
 	ctx, cancel := context.WithCancel(context.Background())
-	u.stop = cancel
+	offActive := mygo.App.OnDidBecomeActive(func() { u.idleSince = time.Time{} })
+	u.stop = func() { cancel(); offActive() }
 	go func() {
 		timer := time.NewTimer(10 * time.Second)
 		defer timer.Stop()
@@ -77,13 +85,19 @@ func (a *application) startUpdates() {
 						return
 					}
 
+					a.checkIdleUpdate()
+					if time.Now().Before(nextPoll) {
+						return
+					}
+					nextPoll = time.Now().Add(time.Hour)
+
 					// A downloaded update remains available after restarting offline.
 					_, pending := os.Stat(filepath.Join(u.cacheDir, "pending.json"))
 					if u.prefs.AutomaticChecks && (pending == nil || !time.Now().Before(u.prefs.NextCheck)) {
 						a.beginUpdateCheck()
 					}
 				})
-				timer.Reset(time.Hour)
+				timer.Reset(15 * time.Second)
 			}
 		}
 	}()
@@ -102,10 +116,9 @@ func (a *application) stopUpdates() {
 	}
 }
 
-func (a *application) storeUpdatePreferences() {
+func (a *application) storeUpdatePreferences() error {
 	if updateOwner != nil && updateOwner != a {
-		updateOwner.storeUpdatePreferences()
-		return
+		return updateOwner.storeUpdatePreferences()
 	}
 	dir, err := mygo.App.Path(mygo.PathUserData)
 	if err == nil {
@@ -118,20 +131,12 @@ func (a *application) storeUpdatePreferences() {
 	if err != nil {
 		a.updates.detail = a.tr("Could not save settings") + ": " + err.Error()
 	}
+	return err
 }
 
 func (a *application) refreshUpdateUI() {
-	if a.updates.window != nil {
-		a.updates.window.Invalidate()
-	}
-	if a.settings != nil {
-		a.settings.Invalidate()
-	}
 	for _, reader := range readerWindows {
-		reader.win.Invalidate()
-		if reader.settings != nil {
-			reader.settings.Invalidate()
-		}
+		reader.redraw()
 	}
 }
 
@@ -277,16 +282,65 @@ func (a *application) downloadUpdate() {
 	}()
 }
 
-func (a *application) installUpdate() {
+// Automatic installation never closes a document, even a clean reader or media tab.
+func (a *application) idleUpdateSafe() bool {
+	if mygo.App.IsActive() {
+		return false
+	}
+	u := a.updates
+	if u.window != nil && !u.window.IsDestroyed() {
+		return false
+	}
+	for _, r := range readerWindows {
+		if r.fileOperation || r.closePrompt || r.closeBatch || r.fileRefreshBusy || len(r.tabs) != 0 {
+			return false
+		}
+		for _, w := range []*mygo.Window{r.settings, r.historyWindow, r.filePrompt} {
+			if w != nil && !w.IsDestroyed() {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+func (a *application) checkIdleUpdate() {
+	u := a.updates
+	if !u.prefs.AutomaticInstalls || u.busy || u.phase != "ready" || u.update == nil || !a.idleUpdateSafe() {
+		u.idleSince = time.Time{}
+		return
+	}
+	_, preview, valid := parseVersion(u.update.Version)
+	if !valid || len(preview) != 0 || u.prefs.LastAutomaticAttempt == u.update.Version {
+		return
+	}
+	if u.idleSince.IsZero() {
+		u.idleSince = time.Now()
+		return
+	}
+	if time.Since(u.idleSince) >= 5*time.Minute {
+		a.installUpdateMode(true)
+	}
+}
+
+func (a *application) installUpdate() { a.installUpdateMode(false) }
+
+func (a *application) installUpdateMode(automatic bool) {
 	if updateOwner != nil && updateOwner != a {
-		updateOwner.installUpdate()
+		updateOwner.installUpdateMode(automatic)
 		return
 	}
 	u := a.updates
-	if u.busy || u.phase != "ready" || u.update == nil {
+	if u.busy || u.phase != "ready" || u.update == nil || u.source == nil {
 		return
 	}
-	a.showUpdateWindow()
+	if automatic {
+		if !a.idleUpdateSafe() {
+			return
+		}
+	} else {
+		a.showUpdateWindow()
+	}
 	for _, reader := range readerWindows {
 		if reader.fileOperation || reader.closePrompt {
 			u.detail = a.tr("Finish the current file operation before installing.")
@@ -302,23 +356,39 @@ func (a *application) installUpdate() {
 			}
 		}
 	}
+	if automatic {
+		// Persist before any staging attempt, including failures and interrupted runs.
+		u.prefs.LastAutomaticAttempt = u.update.Version
+		if err := a.storeUpdatePreferences(); err != nil {
+			a.refreshUpdateUI()
+			return
+		}
+	}
 	// Existing file-operation guards also make all editors read-only while
-	// the verified bundle is staged. No helper is started before this click.
-	for _, reader := range readerWindows {
+	// the verified bundle is staged. The helper starts only after final guards.
+	lockedReaders := append([]*application(nil), readerWindows...)
+	for _, reader := range lockedReaders {
 		reader.fileOperation = true
 	}
 	u.phase, u.detail, u.busy = "installing", "", true
-	update, source := u.update, u.source
+	source := u.source
 	a.refreshUpdateUI()
 	go func() {
-		err := update.Install(context.Background(), nil)
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+		defer cancel()
+		tx, err := stageCatViewUpdate(ctx, source)
 		invalidCache := err != nil && source.cached() != nil
 		a.win.Update(func() {
 			if updateOwner != a || a.win.IsDestroyed() {
+				if tx != nil {
+					tx.Discard()
+				}
 				return
 			}
-
-			for _, reader := range readerWindows {
+			if tx != nil {
+				defer tx.Discard()
+			}
+			for _, reader := range lockedReaders {
 				reader.fileOperation = false
 			}
 			u.busy = false
@@ -332,7 +402,33 @@ func (a *application) installUpdate() {
 				a.refreshUpdateUI()
 				return
 			}
-			mygo.App.Relaunch()
+			if automatic && (!u.prefs.AutomaticInstalls || !a.idleUpdateSafe()) {
+				u.idleSince = time.Time{}
+				a.refreshUpdateUI()
+				return
+			}
+			// Recheck all windows after asynchronous staging, including newly opened ones.
+			for _, r := range readerWindows {
+				if r.closePrompt || r.closeBatch || r.fileOperation {
+					return
+				}
+				for _, d := range r.tabs {
+					if documentModified(d) || d.saving {
+						return
+					}
+				}
+			}
+			err = saveReaderSession()
+			if err == nil {
+				tx.Background = automatic
+				err = tx.Start()
+			}
+			if err != nil {
+				u.detail = err.Error()
+				a.refreshUpdateUI()
+				return
+			}
+			mygo.App.Quit()
 		})
 	}()
 }

@@ -146,13 +146,13 @@ func (a *application) setRoot(chosen string, isDir bool) {
 	a.folderLoading = make(map[string]bool)
 	a.knownFolders = make(map[string]bool)
 	a.systemIcons = nil
-	a.fileOutline.Open.Clear()
-	a.fileRow = -1
+	a.expanded.Clear()
+	a.treeSelection.Set("")
 	if isDir {
 		a.knownFolders[path] = true
-		a.fileOutline.Open.Add(path)
+		a.expanded.Add(path)
 	} else {
-		a.fileRow = 0
+		a.treeSelection.Set(path)
 	}
 	a.status = "已打开 " + filepath.Base(path)
 	if isDir {
@@ -173,8 +173,7 @@ func (a *application) loadDirectory(path string) {
 	win := a.win
 	go func() {
 		rows, err := directoryEntries(path)
-		win.Update(func() {
-
+		a.updateUI(win, func() {
 			if generation != a.treeVersion {
 				return
 			}
@@ -474,7 +473,7 @@ func (a *application) openPDF(path string) error {
 		a.pdf = nil
 		return fmt.Errorf("PDF 打开失败：%w", err)
 	}
-	a.win.Invalidate()
+	a.redraw()
 	return nil
 }
 
@@ -501,7 +500,7 @@ func (a *application) cancelEditing() {
 			if err != nil || result.Button != 1 {
 				return
 			}
-			win.Update(func() {
+			a.updateUI(win, func() {
 				if a.doc == d {
 					d.code.Buffer.Reset(d.source)
 					d.editing = false
@@ -530,10 +529,11 @@ func (a *application) saveDocument() {
 	mode := d.mode
 	path := d.path
 	a.status = a.tr("Saving…")
+	a.redraw()
 	win := a.win
 	go func() {
 		newHash, err := safeSaveText(path, oldHash, mode, text)
-		win.Update(func() {
+		a.updateUI(win, func() {
 			d.saving = false
 			if err != nil {
 				a.status = a.tr("Could not save: ") + a.tr(err.Error())

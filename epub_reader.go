@@ -138,7 +138,7 @@ func (a *application) openEPUB(d *document) {
 	a.epubView = page
 	html = strings.Replace(html, "</head>", "<style>"+a.fontCSS()+"</style></head>", 1)
 	page.Page().LoadHTML(html, "")
-	a.win.Invalidate()
+	a.redraw()
 
 	ctx, cancel := context.WithCancel(context.Background())
 	a.epubCancel = cancel

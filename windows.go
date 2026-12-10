@@ -119,7 +119,7 @@ func (a *application) chooseFolderInNewWindow() {
 	win := a.win
 	go func() {
 		paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{Parent: win, Title: a.tr("Choose a folder"), Directory: true})
-		win.Update(func() {
+		a.updateUI(win, func() {
 			if err != nil {
 				a.status = a.tr("Cannot open: ") + err.Error()
 				return
@@ -148,8 +148,5 @@ func (a *application) shareReadingPreferences() {
 		other.resolveLanguage()
 		other.refreshAppearance()
 		other.installMenu()
-		if other.settings != nil {
-			other.settings.Invalidate()
-		}
 	}
 }

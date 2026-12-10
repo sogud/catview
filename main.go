@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/egoist/mygo"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
 	"github.com/egoist/mygo/ui/markdown"
@@ -46,8 +47,9 @@ type application struct {
 	folderErrors      map[string]string
 	folderLoading     map[string]bool
 	knownFolders      map[string]bool
-	fileOutline       ui.OutlineState[string]
-	fileRow           int
+	expanded          *ui.Set[string]
+	treeSelection     *ui.Signal[string]
+	uiRevision        *ui.Signal[uint64]
 	loadSerial        uint64
 	loadEpoch         uint64
 	fileRefreshCancel context.CancelFunc
@@ -81,7 +83,9 @@ func newApplication() *application {
 		folderErrors:   make(map[string]string),
 		folderLoading:  make(map[string]bool),
 		knownFolders:   make(map[string]bool),
-		fileRow:        -1,
+		expanded:       ui.NewSet[string](),
+		treeSelection:  ui.NewSignal(""),
+		uiRevision:     ui.NewSignal(uint64(0)),
 		sidebarVisible: true,
 		sidebarWidth:   248,
 		colorTheme:     colorThemes[0].id,
@@ -118,43 +122,48 @@ func (a *application) palette() accentPalette {
 	return accentPalettes[index]
 }
 
-func (a *application) linkColor(dark bool) ui.Color {
+func (a *application) linkColor(dark bool) s.Color {
 	p := a.palette()
 	if dark {
-		return ui.Hex(p.darkLink)
+		return s.Hex(p.darkLink)
 	}
-	return ui.Hex(p.lightLink)
+	return s.Hex(p.lightLink)
 }
 
-func (a *application) theme(c *ui.Context) *ui.Theme {
-	t := *c.Theme()
-	switch a.themeMode {
-	case 1:
-		t = *ui.LightTheme()
-	case 2:
+func (a *application) theme() *ui.Theme {
+	dark := ui.Untrack(ui.Current().Theme).Dark
+	if a.themeMode != 0 {
+		dark = a.themeMode == 2
+	}
+	return a.readerTheme(dark)
+}
+
+func (a *application) readerTheme(dark bool) *ui.Theme {
+	t := *ui.LightTheme()
+	if dark {
 		t = *ui.DarkTheme()
 	}
 	p := a.palette()
-	var selection ui.Color
+	var selection s.Color
 	if t.Dark {
-		selection = ui.Hex(p.darkSelection)
+		selection = s.Hex(p.darkSelection)
 	} else {
-		selection = ui.Hex(p.lightSelection)
+		selection = s.Hex(p.lightSelection)
 	}
 	colors := a.colors(t.Dark)
-	t.Background = ui.Hex(colors.paper)
-	t.Surface = ui.Hex(colors.surface)
-	t.Text = ui.Hex(colors.ink)
-	t.TextMuted = ui.Hex(colors.muted)
-	t.Border = ui.Hex(colors.border)
+	t.Background = s.Hex(colors.paper)
+	t.Surface = s.Hex(colors.surface)
+	t.Text = s.Hex(colors.ink)
+	t.TextMuted = s.Hex(colors.muted)
+	t.Border = s.Hex(colors.border)
 	t.SurfaceHover = t.Surface.Mix(t.Text, 0.06)
 	t.SurfacePressed = t.Surface.Mix(t.Text, 0.11)
 	t.Accent = selection
 	t.AccentHover = selection.Mix(t.Text, 0.09)
 	t.AccentPressed = selection.Mix(t.Text, 0.17)
-	t.AccentText = ui.Hex("#FFFFFF")
+	t.AccentText = s.Hex("#FFFFFF")
 	if a.accentIndex == 4 || a.accentIndex == 7 {
-		t.AccentText = ui.Hex("#1D1D1F")
+		t.AccentText = s.Hex("#1D1D1F")
 	}
 	t.Selection = a.linkColor(t.Dark).Alpha(0.25)
 	t.Focus = a.linkColor(t.Dark).Alpha(0.50)
@@ -167,53 +176,62 @@ var (
 	openGlyph    = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v10H3z"/><path d="M3 19l3-8h15"/></svg>`))
 )
 
-func (a *application) view(c *ui.Context) {
-	c.SetTheme(a.theme(c))
-	t := c.Theme()
-	root := ui.Column(c).Fill().AlignItems(ui.Stretch)
-	root.Children(func() {
-		if a.sidebarVisible {
-			// Keep Split's drag target, keyboard resizing and focus ring,
-			// without a permanent rule between the two surfaces.
-			splitTheme := *t
-			splitTheme.Border = ui.Transparent
-			c.SetTheme(&splitTheme)
-			pane := ui.Split(c, &a.sidebarWidth, func() {
-				c.SetTheme(t)
-				a.sidebar(c)
-			}, func() {
-				c.SetTheme(t)
-				a.documentPane(c)
-			}).Grow(1)
-			c.SetTheme(t)
-			if pane.Changed() {
-				a.storePreferences()
-			}
-		} else {
-			a.documentPane(c)
+// Run an asynchronous result on the app thread and notify retained views
+// after the whole mutation, including error and early-return paths.
+func (a *application) updateUI(win *mygo.Window, change func()) {
+	win.Update(func() { defer a.redraw(); change() })
+}
+
+func (a *application) redraw() {
+	a.uiRevision.Set(a.uiRevision.Peek() + 1)
+	a.syncMenu()
+}
+
+func (a *application) view() {
+	c := ui.Current()
+	root := ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Stretch))
+	root.OnFileDrop(func(paths []string) {
+		if len(paths) == 0 {
+			return
 		}
-	})
-	// SetTheme also paints the root, so clear it after the scoped themes.
-	if a.colorTheme == "macos" && c.Vibrancy() {
-		c.Root().Background(ui.Transparent)
-	}
-	if paths := root.DroppedFiles(); len(paths) > 0 {
 		if info, err := os.Stat(paths[0]); err == nil {
 			a.setRoot(paths[0], info.IsDir())
 		} else {
 			a.status = "无法打开：" + err.Error()
+			a.redraw()
 		}
-	}
-	a.syncMenu()
-	a.updateNotice(c)
-	if a.shownStatus != a.status {
-		a.shownStatus = a.status
-		if strings.HasPrefix(a.status, "Cannot") || strings.HasPrefix(a.status, "Could not") || strings.HasPrefix(a.status, "無法") || strings.HasPrefix(a.status, "儲存失敗") || strings.HasPrefix(a.status, "无法") || strings.HasPrefix(a.status, "拒绝") ||
-			strings.HasPrefix(a.status, "打开失败") || strings.HasPrefix(a.status, "保存失败") ||
-			strings.Contains(a.status, "未保存") {
-			c.Toast(a.status)
+	})
+	ui.Effect(func() {
+		a.uiRevision.Get()
+		c.SetThemes(a.readerTheme(false), a.readerTheme(true))
+		if a.shownStatus != a.status {
+			a.shownStatus = a.status
+			if strings.HasPrefix(a.status, "Cannot") || strings.HasPrefix(a.status, "Could not") || strings.HasPrefix(a.status, "無法") || strings.HasPrefix(a.status, "儲存失敗") || strings.HasPrefix(a.status, "无法") || strings.HasPrefix(a.status, "拒绝") ||
+				strings.HasPrefix(a.status, "打开失败") || strings.HasPrefix(a.status, "保存失败") || strings.Contains(a.status, "未保存") {
+				c.Toast(a.status)
+			}
 		}
-	}
+		a.updateNotice(c)
+	})
+	root.Style(s.Background(func() s.Color {
+		a.uiRevision.Get()
+		if a.colorTheme == "macos" && c.Vibrancy().Get() {
+			return s.Transparent
+		}
+		return s.Palette.Background
+	}))
+	visible := ui.NewMemo(func() bool { a.uiRevision.Get(); return a.sidebarVisible })
+	width := ui.NewSignal(a.sidebarWidth)
+	root.Children(func() {
+		ui.DynamicOn(visible.Get, func(show bool) {
+			if show {
+				pane := ui.Split(width, a.sidebar, a.documentPane).Gap(6)
+				pane.Style(s.Grow(1)).OnChange(func() { a.sidebarWidth = width.Peek(); a.storePreferences() })
+			} else {
+				a.documentPane()
+			}
+		})
+	})
 }
 
 const maxRecentFolders = 8
@@ -222,124 +240,112 @@ func (a *application) rememberFolder(path string) {
 	a.rememberOpened(path, true)
 }
 
-func (a *application) restoreSelectedFileRow() {
-	a.fileRow = -1
-	for i := 0; i < a.fileOutline.Rows(); i++ {
-		if a.fileOutline.Item(i) == a.selected {
-			a.fileRow = i
-			return
-		}
-	}
-}
+func (a *application) restoreSelectedFileRow() { a.treeSelection.Set(a.selected) }
 
 func (a *application) toggleSidebar() {
 	a.sidebarVisible = !a.sidebarVisible
 	a.storePreferences()
-	a.win.Invalidate()
+
+	a.redraw()
 }
 
-func (a *application) toolbar(c *ui.Context) {
-	original := c.Theme()
-	c.SetTheme(windowChromeTheme(original.Dark))
-	defer c.SetTheme(original)
-	background := c.Theme().Background
-	if a.sidebarVisible && a.colorTheme == "macos" {
-		background = ui.Transparent
+func (a *application) toolbar() {
+	c := ui.Current()
+	background := func() s.Color {
+		a.uiRevision.Get()
+		if a.sidebarVisible && a.colorTheme == "macos" {
+			return s.Transparent
+		}
+		return windowChromeTheme(c.Theme().Dark).Background
 	}
-	bar := c.TitleBar()
-	ui.Row(c).Height(max(float32(32), bar.Height)).
-		Padding(0, 12, 0, bar.Left+8).AlignItems(ui.Center).
-		DragWindow().Background(background).Children(func() {
-		ui.Toolbar(c, func() {
-			if ui.Button(c, "").Size(28, 28).Padding(0).Center().Label(a.tr("Show sidebar")).Tooltip(a.tr("Toggle sidebar ⌘B")).Children(func() {
-				ui.Icon(c, sidebarGlyph).FontSize(18)
-			}).Clicked() {
+
+	ui.Row().Style(s.Height(func() float32 { return max(float32(32), c.TitleBar().Get().Height) }), s.Dynamic(func() s.Attr { return s.Padding(0, 12, 0, c.TitleBar().Get().Left+8) }), s.Align(s.Center), s.Background(background)).DragWindow().Children(func() {
+		ui.Toolbar(func() {
+			ui.Button("").Style(s.Width(28), s.Height(28), s.Padding(0), s.Align(s.Center), s.Justify(s.Center)).Label(a.tr("Show sidebar")).Tooltip(a.tr("Toggle sidebar ⌘B")).Children(func() {
+				ui.Icon(sidebarGlyph).Style(s.FontSize(18))
+			}).OnClick(func() {
 				a.toggleSidebar()
-			}
-			if ui.Button(c, "").Size(28, 28).Padding(0).Center().Label(a.tr("Open folder…")).Tooltip(a.tr("Open folder ⇧⌘O")).Children(func() {
-				ui.Icon(c, openGlyph).FontSize(18)
-			}).Clicked() {
+			})
+			ui.Button("").Style(s.Width(28), s.Height(28), s.Padding(0), s.Align(s.Center), s.Justify(s.Center)).Label(a.tr("Open folder…")).Tooltip(a.tr("Open folder ⇧⌘O")).Children(func() {
+				ui.Icon(openGlyph).Style(s.FontSize(18))
+			}).OnClick(func() {
 				a.choose(true)
-			}
-			ui.Spacer(c)
-		}).FillWidth()
+			})
+			ui.Spacer()
+		}).Style(s.Width(s.Fill))
 	})
 }
 
 // The native Outline keeps the familiar disclosure arrows and keyboard
 // navigation while allowing icons before file names in the same sidebar.
-func (a *application) sidebar(c *ui.Context) {
-	t := c.Theme()
-	sidebar := ui.Column(c).Fill().AlignItems(ui.Stretch)
-	if a.colorTheme != "macos" || !c.Vibrancy() {
-		sidebar.Background(t.Surface)
-	}
-	sidebar.Children(func() {
-		a.toolbar(c)
-		if a.root == "" {
-			return
+func (a *application) sidebar() {
+	c := ui.Current()
+	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Stretch), s.Background(func() s.Color {
+		a.uiRevision.Get()
+		if a.colorTheme == "macos" && c.Vibrancy().Get() {
+			return s.Transparent
 		}
-		a.fileOutline.List.Selected = &a.fileRow
-		a.fileOutline.List.Label = func(i int) string {
-			if i < 0 || i >= a.fileOutline.Rows() {
-				return ""
+		return s.Palette.Surface
+	})).Children(func() {
+		a.toolbar()
+		roots := ui.NewMemo(func() string { a.uiRevision.Get(); return a.root })
+		tree := ui.Tree(func() []string {
+			if root := roots.Get(); root != "" {
+				return []string{root}
 			}
-			return filepath.Base(a.fileOutline.Item(i))
-		}
-		outline := ui.Outline(c, &a.fileOutline, []string{a.root}, a.outlineChildren, func(path string) {
-			isFolder := a.knownFolders[path]
-			icon := a.treeIcon(path, isFolder, a.fileOutline.Open.Has(path))
-			row := ui.Row(c).Grow(1).AlignItems(ui.Center).Gap(7).KeepFocus().Children(func() {
-				if icon != nil {
-					ui.Image(c, icon).Size(17, 17).Fit(ui.Contain).Shrink(0)
+			return nil
+		},
+			func(path string) string { return path }, a.outlineChildren, func(path string, r ui.TreeRow) {
+				row := ui.Row().Style(s.Grow(1), s.Align(s.Center), s.Gap(7)).KeepFocus()
+				row.Children(func() {
+					ui.Dynamic(func() {
+						a.uiRevision.Get()
+						if icon := a.treeIcon(path, a.knownFolders[path], r.Expanded()); icon != nil {
+							ui.Image(func() ui.ImageSource { return icon }).Fit(ui.Contain).Style(s.Width(17), s.Height(17), s.NoShrink(true))
+						}
+					})
+					ui.Text(filepath.Base(path)).Style(s.SingleLine(true), s.Grow(1)).Tooltip(path)
+				})
+				row.ContextMenu(func(m *ui.Menu) { a.fileContextMenu(m, path) })
+				if a.knownFolders[path] {
+					row.OnClick(r.Toggle)
 				}
-				ui.Text(c, filepath.Base(path)).SingleLine().Grow(1).Tooltip(path)
-			})
-			row.ContextMenu(func(m *ui.Menu) { a.fileContextMenu(m, path) })
-			// Only the content handles this click; the sibling disclosure arrow
-			// keeps Outline's built-in behavior, including Option-click.
-			if isFolder && row.Clicked() {
-				for i := 0; i < a.fileOutline.Rows(); i++ {
-					if a.fileOutline.Item(i) == path {
-						a.fileRow = i
-						break
-					}
+			}).Expanded(a.expanded).Select(a.treeSelection).RowLabel(filepath.Base).
+			OnActivate(func(path string) {
+				if a.knownFolders[path] {
+					a.toggleFolder(path)
+				} else {
+					a.openDocument(path)
 				}
-				a.fileOutline.List.Focus(c)
-				a.toggleFolder(path)
+			}).
+			Style(s.Grow(1), s.Padding(7, 6))
+		tree.Element.ContextMenu(func(m *ui.Menu) { a.folderContextMenu(m, a.scopeRoot()) }).OnChange(func() {
+			path := a.treeSelection.Peek()
+			if path != "" && !a.knownFolders[path] {
+				a.openDocument(path)
 			}
-		}).Grow(1).Padding(7, 6).ContextMenu(func(m *ui.Menu) { a.folderContextMenu(m, a.scopeRoot()) })
-
-		if a.fileRow < 0 || a.fileRow >= a.fileOutline.Rows() {
-			return
-		}
-		path := a.fileOutline.Item(a.fileRow)
-		if outline.Changed() && !a.knownFolders[path] {
-			a.openDocument(path)
-		}
-		if outline.Submitted() && a.knownFolders[path] {
-			a.toggleFolder(path)
-		}
+		})
 	})
 }
 
 func (a *application) toggleFolder(path string) {
-	if a.fileOutline.Open.Has(path) {
-		a.fileOutline.Open.Remove(path)
+	if a.expanded.Has(path) {
+		a.expanded.Set(path, false)
 	} else {
-		a.fileOutline.Open.Add(path)
+		a.expanded.Add(path)
 	}
 }
 
 // Return a non-nil slice for a directory, even when it is collapsed,
 // so Outline shows the disclosure arrow without loading every subfolder.
 func (a *application) outlineChildren(path string) []string {
+	a.uiRevision.Get()
 	if !a.knownFolders[path] {
 		return nil
 	}
 	rows, loaded := a.folders[path]
 	if !loaded {
-		if a.fileOutline.Open.Has(path) && !a.folderLoading[path] {
+		if a.expanded.Has(path) && !a.folderLoading[path] {
 			if _, failed := a.folderErrors[path]; !failed {
 				a.loadDirectory(path)
 			}
@@ -356,31 +362,33 @@ func (a *application) outlineChildren(path string) []string {
 	return children
 }
 
-func (a *application) reader(c *ui.Context) {
-	t := c.Theme()
-	ui.Column(c).Key(a.selected).Fill().AlignItems(ui.Stretch).Background(t.Background).Children(func() {
+func (a *application) reader() {
+	c := ui.Current()
+	t := ui.Untrack(c.Theme)
+	ui.Column().Key(a.selected).Style(s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Stretch), s.Background(s.Palette.Background)).Children(func() {
 		d := a.doc
 		if d == nil {
-			a.welcomeView(c)
+			a.welcomeView()
 			return
 		}
-		if a.previewMessage(c, d) {
+		if a.previewMessage(d) {
 			return
 		}
 		if d.systemPreview {
-			a.nativePreviewView(c)
+			a.nativePreviewView()
 			return
 		}
-		if a.translationReader(c, d) {
+		if a.translationReader(d) {
 			return
 		}
+
 		switch d.kind {
 		case kindMarkdown:
 			if d.editing {
-				a.codeView(c, d)
+				a.codeView(d)
 			} else if d.htmlRich {
 				if a.htmlView != nil {
-					ui.WebView(c, a.htmlView).Grow(1)
+					ui.WebView(a.htmlView).Style(s.Grow(1))
 				}
 			} else {
 				codeTheme := a.markdownCodeTheme(t)
@@ -388,70 +396,70 @@ func (a *application) reader(c *ui.Context) {
 					Font: a.readingFont, CodeFont: a.codeFont, FontSize: a.fontSize, LineHeight: a.lineHeight,
 					Link: a.linkColor(t.Dark), BlockSpacing: 1.1,
 					CodeSize: 1, CodeBlockBackground: codeTheme.Background,
-					CodeBlockBorder: codeTheme.Border, CodeColors: a.markdownCodeColors(),
+					CodeBlockBorder: codeTheme.Border, CodeColors: a.nativeMarkdownCodeColors(),
 				}
-				ui.Scroll(c).Grow(1).Padding(30, 38).Children(func() {
-					ui.Column(c).FillWidth().MaxWidth(a.preferredTextWidth()).AlignSelf(ui.Center).Children(func() {
-						markdown.View(c, d.source, &d.md)
+				ui.ScrollView().Style(s.Grow(1), s.Padding(30, 38)).Children(func() {
+					ui.Column().Style(s.Width(s.Fill), s.MaxWidth(a.preferredTextWidth()), s.AlignSelf(s.Center)).Children(func() {
+						markdown.View(d.source, &d.md)
 					})
 				})
 			}
 		case kindText:
-			a.codeView(c, d)
+			a.codeView(d)
 		case kindHTML:
 			if d.editing {
-				a.codeView(c, d)
+				a.codeView(d)
 			} else if a.htmlView != nil {
-				ui.WebView(c, a.htmlView).Grow(1)
+				ui.WebView(a.htmlView).Style(s.Grow(1))
 			}
 		case kindOffice:
 			if a.htmlView != nil {
-				ui.WebView(c, a.htmlView).Grow(1)
+				ui.WebView(a.htmlView).Style(s.Grow(1))
 			}
 		case kindDocument:
 			if d.showSource && d.code != nil {
-				a.codeView(c, d)
+				a.codeView(d)
 			} else if a.htmlView != nil {
-				ui.WebView(c, a.htmlView).Grow(1)
+				ui.WebView(a.htmlView).Style(s.Grow(1))
 			}
 		case kindSVG:
 			if a.htmlView != nil {
-				ui.WebView(c, a.htmlView).Grow(1)
+				ui.WebView(a.htmlView).Style(s.Grow(1))
 			}
 		case kindTable, kindArchive:
-			a.tableView(c, d)
+			a.tableView(d)
 		case kindMedia, kindSystem:
-			a.nativePreviewView(c)
+			a.nativePreviewView()
 		case kindImage:
 			if d.imageAnimated && a.htmlView != nil {
-				ui.WebView(c, a.htmlView).Grow(1)
+				ui.WebView(a.htmlView).Style(s.Grow(1))
 			} else {
-				a.imageView(c, d)
+				a.imageView(d)
 			}
 		case kindPDF:
 			if a.pdf != nil {
-				ui.WebView(c, a.pdf).Grow(1)
+				ui.WebView(a.pdf).Style(s.Grow(1))
 			} else {
-				a.infoView(c, a.tr("Opening PDF…"), a.tr("Using the system PDF viewer."))
+				a.infoView(a.tr("Opening PDF…"), a.tr("Using the system PDF viewer."))
 			}
 		case kindEPUB:
 			if a.epubView != nil {
-				ui.WebView(c, a.epubView).Grow(1)
+				ui.WebView(a.epubView).Style(s.Grow(1))
 			} else {
-				a.infoView(c, a.tr("EPUB preview unavailable"), a.tr("Try another EPUB file."))
+				a.infoView(a.tr("EPUB preview unavailable"), a.tr("Try another EPUB file."))
 			}
 		default:
-			a.infoView(c, a.tr("Preview unavailable"), a.tr("Open with another app in Finder."))
-			ui.Row(c).Center().Children(func() {
-				if ui.Button(c, a.tr("Show in Finder")).Clicked() {
+			a.infoView(a.tr("Preview unavailable"), a.tr("Open with another app in Finder."))
+			ui.Row().Style(s.Align(s.Center), s.Justify(s.Center)).Children(func() {
+				ui.Button(a.tr("Show in Finder")).OnClick(func() {
 					mygo.Shell.ShowItemInFolder(d.path)
-				}
+				})
 			})
 		}
 	})
 }
 
-func (a *application) codeView(c *ui.Context, d *document) {
+func (a *application) codeView(d *document) {
 	if d.code == nil {
 		return
 	}
@@ -463,17 +471,17 @@ func (a *application) codeView(c *ui.Context, d *document) {
 		state.Font.Family = "monospace"
 	}
 	state.LineHeight = a.lineHeight
-	view := editor.View(c, state).Grow(1).FillWidth()
+	view := editor.View(state).Style(s.Grow(1), s.Width(s.Fill))
 	if d.focusEditor && d.editing {
-		view.Focus()
+		view.AutoFocus()
 		d.focusEditor = false
 	}
 }
 
-func (a *application) infoView(c *ui.Context, heading, detail string) {
-	ui.Column(c).Padding(24).Gap(12).Center().Children(func() {
-		ui.Text(c, heading).FontSize(19).Bold()
-		ui.Text(c, detail).TextColor(c.Theme().TextMuted)
+func (a *application) infoView(heading, detail string) {
+	ui.Column().Style(s.Padding(24), s.Gap(12), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
+		ui.Text(heading).Style(s.FontSize(19), s.FontWeight(s.Bold))
+		ui.Text(detail).Style(s.TextColor(s.Palette.TextMuted))
 	})
 }
 
@@ -489,13 +497,13 @@ func (a *application) choose(directory bool) {
 		}
 		paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{Parent: win, Title: title, Directory: directory})
 		if err != nil {
-			win.Update(func() { a.status = "无法打开选择器：" + err.Error() })
+			a.updateUI(win, func() { a.status = "无法打开选择器：" + err.Error() })
 			return
 		}
 		if len(paths) == 0 {
 			return
 		}
-		win.Update(func() { a.setRoot(paths[0], directory) })
+		a.updateUI(win, func() { a.setRoot(paths[0], directory) })
 	}()
 }
 
@@ -514,11 +522,12 @@ func (a *application) toggleEditing() {
 		d.editing = true
 		d.focusEditor = true
 	}
-	a.win.Invalidate()
+
+	a.redraw()
 }
 
 func (a *application) refreshTree() {
-	a.fileRow = -1
+	a.treeSelection.Set("")
 	a.treeVersion++
 	a.folders = make(map[string][]fileEntry)
 	a.folderErrors = make(map[string]string)
@@ -528,7 +537,8 @@ func (a *application) refreshTree() {
 	if a.root != "" && !a.rootIsFile {
 		a.knownFolders[a.root] = true
 	}
-	a.win.Invalidate()
+
+	a.redraw()
 }
 
 const (
@@ -558,13 +568,15 @@ func (a *application) setAppearance(mode int) {
 	a.applySystemAppearance()
 	a.epubSetTheme()
 	a.storePreferences()
-	a.win.Invalidate()
+
+	a.redraw()
 }
 
 func (a *application) setAccent(index int) {
 	a.accentIndex = index
 	a.storePreferences()
-	a.win.Invalidate()
+
+	a.redraw()
 }
 
 func (a *application) syncMenu() {
@@ -611,7 +623,7 @@ func (a *application) syncMenu() {
 			edit.SetLabel(label)
 		}
 	}
-	if a.menu.ItemByID("sidebar").IsChecked() != a.sidebarVisible {
+	if a.menu.ItemByID("sidebar") != nil && a.menu.ItemByID("sidebar").IsChecked() != a.sidebarVisible {
 		a.menu.ItemByID("sidebar").SetChecked(a.sidebarVisible)
 	}
 	if a.win.IsDocumentEdited() != dirty {
@@ -623,7 +635,8 @@ func (a *application) installMenu() {
 	action := func(fn func()) func(*mygo.MenuItem, *mygo.Window) {
 		return func(*mygo.MenuItem, *mygo.Window) {
 			fn()
-			a.win.Invalidate()
+
+			a.redraw()
 		}
 	}
 	readingItems := a.epubReadMenuItems()
@@ -843,13 +856,17 @@ func (a *application) guardClose() {
 }
 
 func main() {
+	if runCatViewUpdateHelper() {
+		return
+	}
 	mygo.App.OnBeforeQuit(func(e *mygo.QuitEvent) {
 		if err := saveReaderSession(); err != nil {
 			e.PreventDefault()
 			log.Printf("Cannot save window session: %v", err)
 			if activeReader != nil {
 				activeReader.status = activeReader.tr("Cannot save window session") + ": " + err.Error()
-				activeReader.win.Invalidate()
+
+				activeReader.redraw()
 			}
 		}
 	})
@@ -871,6 +888,7 @@ func main() {
 	})
 	mygo.App.SetVersion(releaseVersion)
 	mygo.App.WhenReady(func() {
+		defer acknowledgeCatViewUpdateHealth()
 		ready = true
 		if len(pendingPaths) == 0 && len(os.Args) > 1 && !strings.HasPrefix(os.Args[1], "-") {
 			pendingPaths = append(pendingPaths, os.Args[1:]...)
@@ -900,4 +918,18 @@ func main() {
 	if err := mygo.App.Run(); err != nil {
 		log.Fatal(err)
 	}
+}
+
+func (a *application) nativeMarkdownCodeColors() *markdown.CodeColors {
+	theme := a.markdownCodeColors()
+	if theme == nil {
+		return nil
+	}
+	colors := &markdown.CodeColors{Text: theme.Text}
+	for i, token := range theme.Tokens {
+		if i < len(colors.Tokens) {
+			colors.Tokens[i] = markdown.TokenStyle{Color: token.Color, Italic: token.Italic, Bold: token.Bold}
+		}
+	}
+	return colors
 }

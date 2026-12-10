@@ -2,14 +2,15 @@
   "name": "CatView",
   "slug": "catview",
   "identifier": "me.sogud.catview",
-  "version": "0.1.10",
+  "version": "0.1.11",
   "icon": "assets/app-icon-preview.png",
   "out": "build",
   "macos": {
+    "minimumSystemVersion": "13.0",
     "infoPlist": {
-      "CFBundleShortVersionString": "0.1.10",
-      "CFBundleVersion": "0.1.10",
-      "CatViewReleaseVersion": "0.1.10",
+      "CFBundleShortVersionString": "0.1.11",
+      "CFBundleVersion": "0.1.11",
+      "CatViewReleaseVersion": "0.1.11",
       "CFBundleDocumentTypes": [
         {
           "CFBundleTypeName": "Markdown",
@@ -172,7 +173,8 @@
             "public.folder"
           ]
         }
-      ]
+      ],
+      "CatViewUpdateProtocol": "1"
     }
   },
   "updates": {

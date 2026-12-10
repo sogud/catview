@@ -8,6 +8,7 @@ import (
 
 	"github.com/ebitengine/purego"
 	"github.com/ebitengine/purego/objc"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -129,29 +130,38 @@ func (a *application) openNativePreview(d *document) {
 	}
 }
 
-func (a *application) nativePreviewView(c *ui.Context) {
+func (a *application) nativePreviewView() {
+	c := ui.Current()
 	n := a.native
 	if n == nil {
 		return
 	}
-	box := ui.Box(c).Fill()
-	r := box.Bounds()
-	if r.W <= 0 || r.H <= 0 {
-		c.Invalidate() // Bounds become available after the first layout.
-		return
-	}
-	parent := nativeSend(objc.ID(a.win.NativeHandle()), "contentView")
-	bounds := objc.Send[nativeRect](parent, objc.RegisterName("bounds"))
-	if n.frame != r || n.windowHeight != bounds.H {
-		y := bounds.H - float64(r.Y+r.H)
-		if nativeSend(parent, "isFlipped") != 0 {
-			y = float64(r.Y)
-		}
-		nativeSend(n.view, "setFrame:", nativeRect{float64(r.X), y, float64(r.W), float64(r.H)})
-		nativeSend(n.view, "setHidden:", false)
-		n.frame, n.windowHeight = r, bounds.H
-		c.Invalidate() // Follow the final layout after resizing or dragging the split.
-	}
+	box := ui.Box().Style(style.Width(style.Fill), style.Height(style.Fill))
+	ui.Effect(func() {
+		box.Size().Get()
+		c.Size().Get()
+		c.Post(func() {
+			if a.native != n || !box.Valid() {
+				return
+			}
+			r := box.Bounds()
+			if r.W <= 0 || r.H <= 0 {
+				return
+			}
+			parent := nativeSend(objc.ID(a.win.NativeHandle()), "contentView")
+			bounds := objc.Send[nativeRect](parent, objc.RegisterName("bounds"))
+			if n.frame == r && n.windowHeight == bounds.H {
+				return
+			}
+			y := bounds.H - float64(r.Y+r.H)
+			if nativeSend(parent, "isFlipped") != 0 {
+				y = float64(r.Y)
+			}
+			nativeSend(n.view, "setFrame:", nativeRect{float64(r.X), y, float64(r.W), float64(r.H)})
+			nativeSend(n.view, "setHidden:", false)
+			n.frame, n.windowHeight = r, bounds.H
+		})
+	})
 }
 
 func (a *application) watchMedia(d *document, n *nativePreview) {
@@ -167,7 +177,7 @@ func (a *application) watchMedia(d *document, n *nativePreview) {
 			case <-ctx.Done():
 				return
 			case <-tick.C:
-				win.Update(func() {
+				a.updateUI(win, func() {
 					if ctx.Err() != nil || a.native != n {
 						return
 					}

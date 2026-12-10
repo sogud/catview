@@ -1,13 +1,14 @@
 package main
 
 import (
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"strings"
 )
 
-func (a *application) fontSettings(c *ui.Context) {
+func (a *application) fontSettings() {
 	families := ui.FontFamilies()
-	ui.Form(c, func() {
+	ui.Form(func() {
 		for _, option := range []struct {
 			label string
 			value *string
@@ -15,7 +16,7 @@ func (a *application) fontSettings(c *ui.Context) {
 		}{
 			{"Reading font", &a.readingFont, false}, {"Code font", &a.codeFont, true},
 		} {
-			ui.Field(c, a.tr(option.label), func() {
+			ui.Field(a.tr(option.label), func() {
 				names := []string{a.tr("System")}
 				found := *option.value == ""
 				for _, family := range families {
@@ -34,13 +35,16 @@ func (a *application) fontSettings(c *ui.Context) {
 				if selected == "" {
 					selected = a.tr("System")
 				}
-				if ui.Select(c, &selected, names).Width(240).AlignSelf(ui.Start).Label(a.tr(option.label)).Changed() {
+
+				choice := ui.NewSignal(selected)
+				ui.Select(choice, names).Style(s.Width(240), s.AlignSelf(s.Start)).Label(a.tr(option.label)).OnChange(func() {
+					selected = choice.Peek()
 					if selected == a.tr("System") {
 						selected = ""
 					}
 					*option.value = selected
 					a.settingsChanged()
-				}
+				})
 			})
 		}
 	})
@@ -48,7 +52,8 @@ func (a *application) fontSettings(c *ui.Context) {
 	if codeFont == "" {
 		codeFont = "monospace"
 	}
-	ui.Text(c, "Aa 中文 0123 · func main() {}").Font(codeFont).FontSize(a.fontSize)
+
+	ui.Text("Aa 中文 0123 · func main() {}").Style(s.Font(codeFont), s.FontSize(func() float32 { a.uiRevision.Get(); return a.fontSize }))
 }
 
 func cssFontFamily(name, fallback string) string {

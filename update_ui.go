@@ -1,10 +1,10 @@
 package main
 
 import (
-	"fmt"
 	"time"
 
 	"github.com/egoist/mygo"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -57,105 +57,129 @@ func (a *application) showUpdateWindow() {
 	})
 }
 
-func (a *application) updateView(c *ui.Context) {
-	u, t := a.updates, c.Theme()
-	ui.Column(c).Fill().Padding(24).Gap(14).AlignItems(ui.Stretch).Children(func() {
-		ui.Text(c, a.updateStatus()).FontSize(17).Bold()
-		version := "CatView " + releaseVersion
-		if u.update != nil {
-			version += " → " + u.update.Version
-		}
-		ui.Text(c, version).TextColor(t.TextMuted)
-		if u.busy {
-			progress := float64(-1)
-			if u.phase == "downloading" && u.total > 0 {
-				progress = float64(u.downloaded) / float64(u.total)
+func (a *application) updateView() {
+	u := a.updates
+	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(24), s.Gap(14), s.Align(s.Stretch)).Children(func() {
+		ui.Dynamic(func() {
+			a.uiRevision.Get()
+			ui.Text(a.updateStatus()).Style(s.FontSize(17), s.FontWeight(s.Bold))
+			version := "CatView " + releaseVersion
+			if u.update != nil {
+				version += " → " + u.update.Version
 			}
-			ui.Progress(c, progress).FillWidth()
-			if u.phase == "downloading" {
-				ui.Text(c, fmt.Sprintf("%.1f / %.1f MB", float64(u.downloaded)/1e6, float64(u.total)/1e6)).FontSize(12).TextColor(t.TextMuted)
+			ui.Text(version).Style(s.TextColor(s.Palette.TextMuted))
+
+			if u.busy {
+				progress := float64(-1)
+				if u.phase == "downloading" && u.total > 0 {
+					progress = float64(u.downloaded) / float64(u.total)
+				}
+				ui.ProgressBar(progress).Style(s.Width(s.Fill))
+				if u.phase == "downloading" {
+					ui.Textf("%.1f / %.1f MB", float64(u.downloaded)/1e6, float64(u.total)/1e6).Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted))
+				}
 			}
-		}
-		ui.Scroll(c).Grow(1).Children(func() {
-			ui.Column(c).FillWidth().Gap(8).Children(func() {
-				if u.phase == "ready" {
-					ui.Text(c, a.tr("The update is downloaded and verified. Install when you are ready."))
-				}
-				if u.detail != "" {
-					ui.Text(c, u.detail).TextColor(t.Danger)
-				}
-				if u.update != nil && u.update.Notes != "" {
-					ui.Text(c, u.update.Notes).FontSize(12).TextColor(t.TextMuted)
+			ui.ScrollView().Style(s.Grow(1)).Children(func() {
+				ui.Column().Style(s.Width(s.Fill), s.Gap(8)).Children(func() {
+					if u.phase == "ready" {
+						ui.Text(a.tr("The update is downloaded and verified. Install when you are ready."))
+					}
+
+					if u.detail != "" {
+						ui.Text(u.detail).Style(s.TextColor(s.Palette.Danger))
+					}
+
+					if u.update != nil && u.update.Notes != "" {
+						ui.Text(u.update.Notes).Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted))
+					}
+				})
+			})
+			ui.Row().Style(s.Width(s.Fill), s.Gap(10), s.Justify(s.End)).Children(func() {
+				switch u.phase {
+				case "ready":
+					ui.Button(a.tr("Later")).Style(s.MinWidth(76)).OnClick(func() {
+						u.window.Close()
+					})
+					ui.Button(a.tr("Install and Restart")).Style(s.MinWidth(120)).OnClick(func() {
+						a.installUpdate()
+					})
+				case "available":
+					ui.Button(a.tr("Later")).Style(s.MinWidth(76)).OnClick(func() {
+						u.window.Close()
+					})
+					ui.Button(a.tr("Download update")).Style(s.MinWidth(110)).OnClick(func() {
+						a.downloadUpdate()
+					})
+				case "checking", "downloading":
+
+					ui.Button(a.tr("Cancel")).Style(s.MinWidth(76)).OnClick(func() {
+						if u.cancel != nil {
+							u.cancel()
+						}
+					})
+				case "installing":
+					ui.Button(a.tr("Install and Restart")).Disabled(true)
+				case "error":
+					ui.Button(a.tr("Open download page")).OnClick(func() {
+						_ = mygo.Shell.OpenExternal(releasePage)
+					})
+					ui.Button(a.tr("Retry")).Style(s.MinWidth(76)).OnClick(func() {
+						a.beginUpdateCheck()
+					})
+				default:
+					ui.Button(a.tr("OK")).Style(s.MinWidth(76)).OnClick(func() {
+						u.window.Close()
+					})
 				}
 			})
-		})
-		ui.Row(c).FillWidth().Gap(10).Justify(ui.End).Children(func() {
-			switch u.phase {
-			case "ready":
-				if ui.Button(c, a.tr("Later")).MinWidth(76).Clicked() {
-					u.window.Close()
-				}
-				if ui.Button(c, a.tr("Install and Restart")).MinWidth(120).Clicked() {
-					a.installUpdate()
-				}
-			case "available":
-				if ui.Button(c, a.tr("Later")).MinWidth(76).Clicked() {
-					u.window.Close()
-				}
-				if ui.Button(c, a.tr("Download update")).MinWidth(110).Clicked() {
-					a.downloadUpdate()
-				}
-			case "checking", "downloading":
-				if ui.Button(c, a.tr("Cancel")).MinWidth(76).Clicked() && u.cancel != nil {
-					u.cancel()
-				}
-			case "installing":
-				ui.Button(c, a.tr("Install and Restart")).Disabled(true)
-			case "error":
-				if ui.Button(c, a.tr("Open download page")).Clicked() {
-					_ = mygo.Shell.OpenExternal(releasePage)
-				}
-				if ui.Button(c, a.tr("Retry")).MinWidth(76).Clicked() {
-					a.beginUpdateCheck()
-				}
-			default:
-				if ui.Button(c, a.tr("OK")).MinWidth(76).Clicked() {
-					u.window.Close()
-				}
-			}
 		})
 	})
 }
 
-func (a *application) updateSettings(c *ui.Context) {
+func (a *application) updateSettings() {
 	u := a.updates
-	ui.Column(c).Gap(16).Children(func() {
-		ui.Text(c, "CatView "+releaseVersion).Bold()
-		if ui.Checkbox(c, &u.prefs.AutomaticChecks, a.tr("Automatically check for updates")).Changed() {
+	ui.Column().Style(s.Gap(16)).Children(func() {
+		ui.Text("CatView " + releaseVersion).Style(s.FontWeight(s.Bold))
+
+		automaticChecks := ui.NewSignal(u.prefs.AutomaticChecks)
+		ui.Checkbox(automaticChecks, a.tr("Automatically check for updates")).OnChange(func() {
+			u.prefs.AutomaticChecks = automaticChecks.Peek()
 			a.storeUpdatePreferences()
 			if u.prefs.AutomaticChecks {
 				a.beginUpdateCheck()
 			}
-		}
-		if ui.Checkbox(c, &u.prefs.AutomaticDownloads, a.tr("Automatically download updates")).Changed() {
+		})
+
+		automaticDownloads := ui.NewSignal(u.prefs.AutomaticDownloads)
+		ui.Checkbox(automaticDownloads, a.tr("Automatically download updates")).OnChange(func() {
+			u.prefs.AutomaticDownloads = automaticDownloads.Peek()
 			a.storeUpdatePreferences()
 			if !u.prefs.AutomaticDownloads && u.phase == "downloading" && u.cancel != nil {
 				u.cancel()
 			} else if u.prefs.AutomaticDownloads && u.phase == "available" {
 				a.downloadUpdate()
 			}
-		}
-		ui.Text(c, a.tr("Checks every six hours. Installation always waits for your click.")).FontSize(12).TextColor(c.Theme().TextMuted)
+		})
+
+		automaticInstalls := ui.NewSignal(u.prefs.AutomaticInstalls)
+		ui.Checkbox(automaticInstalls, a.tr("Install stable updates automatically when idle")).OnChange(func() {
+			u.prefs.AutomaticInstalls = automaticInstalls.Peek()
+			u.idleSince = time.Time{}
+			u.prefs.LastAutomaticAttempt = ""
+			a.storeUpdatePreferences()
+		})
+		ui.Text(a.tr("Automatic installation waits five minutes in the background with all documents and dialogs closed. Failures require manual retry.")).Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted))
+
 		if !u.prefs.LastChecked.IsZero() {
-			ui.Text(c, a.tr("Last checked")+": "+u.prefs.LastChecked.Local().Format("2006-01-02 15:04")).FontSize(12).TextColor(c.Theme().TextMuted)
+			ui.Text(a.tr("Last checked")+": "+u.prefs.LastChecked.Local().Format("2006-01-02 15:04")).Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted))
 		}
 		label := a.tr("Check for updates…")
 		if u.busy || u.phase == "ready" || u.phase == "available" {
 			label = a.updateStatus()
 		}
-		if ui.Button(c, label).AlignSelf(ui.Start).Clicked() {
+		ui.Button(label).Style(s.AlignSelf(s.Start)).OnClick(func() {
 			a.checkForUpdates()
-		}
+		})
 	})
 }
 

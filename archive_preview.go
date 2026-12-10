@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -81,7 +82,7 @@ func readArchiveCatalog(ctx context.Context, path string) (*tablePreview, error)
 		}
 		return t, nil
 	}
-	t.columns = append(t.columns, ui.TableColumn{Title: "Size", ID: "size", Width: 120, Align: ui.End})
+	t.columns = append(t.columns, ui.TableColumn{Title: "Size", ID: "size", Width: 120, Align: s.End})
 	var source io.Reader = &previewReader{ctx: ctx, reader: f}
 	if ext == ".gz" || ext == ".tgz" {
 		compressed, err := gzip.NewReader(source)
