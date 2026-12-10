@@ -512,7 +512,7 @@ func (a *application) toggleEditing() {
 		return
 	}
 	d := a.doc
-	if d == nil || d.kind == kindText || !d.canEdit() {
+	if !d.canToggleEditing() {
 		return
 	}
 	if d.editing {
@@ -592,7 +592,7 @@ func (a *application) syncMenu() {
 		id      string
 		enabled bool
 	}{
-		{"edit", canEdit && d.kind != kindText},
+		{"edit", d.canToggleEditing()},
 		{"save", editing && dirty && !a.fileOperation},
 		{"reveal", d != nil},
 		{"refresh", a.root != "" && !a.rootIsFile},

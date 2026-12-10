@@ -172,25 +172,44 @@ func (a *application) tabBar() {
 			})
 		})
 
-		if d := a.doc; d != nil && d.kind != kindText && d.canEdit() {
-			label := a.tr("Edit file")
-			glyph := editTabGlyph
-			if d.editing {
-				label = a.tr("Finish editing")
-				glyph = finishEditGlyph
-			}
-
-			ui.Row().Style(s.NoShrink(true), s.Height(height), s.Padding(0, 8), s.Align(s.Center)).Children(func() {
+		if d := a.doc; d.canToggleEditing() {
+			ui.Row().Style(s.NoShrink(true), s.Height(height), s.Padding(0, 8), s.Gap(4), s.Align(s.Center)).Children(func() {
+				a.translationTabButton(d, t.SurfaceHover)
+				label, glyph := a.tr("Edit file"), editTabGlyph
+				if d.editing {
+					label, glyph = a.tr("Finish editing"), finishEditGlyph
+				}
 				button := ui.ButtonBase().Style(s.Width(26), s.Height(26), s.Padding(0), s.Align(s.Center), s.Justify(s.Center), s.Radius(4)).Label(label).Disabled(d.saving || a.fileOperation || a.closePrompt || a.closeBatch).Tooltip(label + " (⌘E)")
-
 				button.Style(s.Hover(s.Background(t.SurfaceHover)))
 				button.Children(func() { ui.Icon(glyph).Style(s.FontSize(16)) })
-				button.OnClick(func() {
-					a.toggleEditing()
-				})
+				button.OnClick(a.toggleEditing)
 			})
 		}
 
+	})
+}
+
+func (a *application) translationTabButton(d *document, hover s.Color) {
+	if !supportsDocumentTranslation(d) {
+		return
+	}
+	ui.DynamicOn(func() bool {
+		a.uiRevision.Get()
+		if d.code != nil {
+			d.code.Version()
+		}
+		return a.doc == d && a.canStartDocumentTranslation()
+	}, func(enabled bool) {
+		label := a.tr("Translate document")
+		tooltip := label
+		if d.editing {
+			tooltip = a.tr("Finish editing")
+		}
+		button := ui.ButtonBase().Style(s.Height(26), s.Padding(0, 7), s.Align(s.Center), s.Justify(s.Center), s.Radius(4)).
+			Label(label).Disabled(!enabled).Tooltip(tooltip)
+		button.Style(s.Hover(s.Background(hover)))
+		button.Children(func() { ui.Text(a.tr("Translation")).Style(s.FontSize(12)) })
+		button.OnClick(a.requestTranslation)
 	})
 }
 

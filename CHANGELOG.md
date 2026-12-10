@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.13
+
+- Added a Translation button beside the document tabs for Markdown and plain text. The menu bar entry remains available.
+- Plain-text files still open in edit mode. Finish editing before translating; CatView only sends the document after confirmation.
+
 ## 0.1.12
 
 - Fixed workspace recovery after restarting CatView. Open folders, document tabs, and the selected document are remembered while you work.

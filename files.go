@@ -89,6 +89,10 @@ func (d *document) canEdit() bool {
 	return d != nil && !d.loading && !d.systemPreview && d.previewError == "" && (d.kind == kindText || d.kind == kindMarkdown || d.kind == kindHTML)
 }
 
+func (d *document) canToggleEditing() bool {
+	return d.canEdit() && (d.kind != kindText || plainTranslationText(d))
+}
+
 func (d *document) label() string {
 	switch d.kind {
 	case kindText:

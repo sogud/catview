@@ -124,7 +124,7 @@ Installation requires a writable app folder. If the in-app upgrade from an older
 
 Files are read locally, with no default document upload or telemetry. Update checks contact public GitHub release endpoints. Clicking an external link opens its destination through the system.
 
-Optional translation supports Markdown/TXT below 1 MiB. It sends the current document only after you choose translation and confirm a provider. Results do not overwrite the file. Provider settings and keys are stored locally as plaintext with user-only permissions, **not in Keychain**. Google/Youdao web interfaces are unofficial; translation-provider integration remains experimental.
+Optional translation supports Markdown/TXT below 1 MiB. Choose **Translation** at the right of the document tabs or **Translation → Translate document** in the menu bar. Finish editing first if the document is in edit mode. CatView sends the current document only after you confirm the provider, and the result does not overwrite the file. Provider settings and keys are stored locally as plaintext with user-only permissions, **not in Keychain**. Google/Youdao web interfaces are unofficial; translation-provider integration remains experimental.
 
 Report reproducible bugs through [Issues](https://github.com/sogud/catview/issues), using synthetic files when possible. Do not post credentials or private documents. For security-sensitive reports, use GitHub's private vulnerability reporting if available; otherwise ask for a private contact without disclosing exploit details publicly.
 

@@ -26,14 +26,15 @@ type translationSettings struct {
 	Key      string `json:"api_key,omitempty"`
 }
 type documentTranslation struct {
-	cancel   context.CancelFunc
-	serial   uint64
-	busy     bool
-	progress string
-	text     string
-	revision string
-	mode     int // 0 original, 1 translated, 2 bilingual
-	md       markdown.Options
+	cancel     context.CancelFunc
+	serial     uint64
+	confirming bool
+	busy       bool
+	progress   string
+	text       string
+	revision   string
+	mode       int // 0 original, 1 translated, 2 bilingual
+	md         markdown.Options
 }
 
 func (s translationSettings) config() translatekit.Config {
@@ -145,15 +146,25 @@ func (a *application) translationSettingsView() {
 		})
 	})
 }
-func canTranslate(d *document) bool {
-	if d == nil || d.editing || documentModified(d) {
+func plainTranslationText(d *document) bool {
+	if d == nil || d.kind != kindText {
 		return false
 	}
-	if d.kind == kindMarkdown {
-		return true
-	}
 	ext := strings.ToLower(filepath.Ext(d.path))
-	return d.kind == kindText && (ext == ".txt" || ext == ".text")
+	return ext == ".txt" || ext == ".text"
+}
+
+func supportsDocumentTranslation(d *document) bool {
+	return d.canEdit() && (d.kind == kindMarkdown || plainTranslationText(d))
+}
+
+func canTranslate(d *document) bool {
+	return supportsDocumentTranslation(d) && !d.editing && !d.saving && !documentModified(d)
+}
+
+func (a *application) canStartDocumentTranslation() bool {
+	d := a.doc
+	return canTranslate(d) && !d.translation.busy && !d.translation.confirming && !a.fileOperation && !a.closePrompt && !a.closeBatch
 }
 func translationRevision(d *document) string {
 	return fmt.Sprintf("%x", sha256.Sum256([]byte(d.source)))
@@ -168,6 +179,7 @@ func cancelTranslation(d *document) {
 		t.cancel = nil
 	}
 	t.serial++
+	t.confirming = false
 	t.busy = false
 	t.progress = ""
 }
@@ -190,7 +202,7 @@ func (a *application) translationCurrent(d *document, serial uint64, revision st
 }
 func (a *application) requestTranslation() {
 	d := a.doc
-	if !canTranslate(d) {
+	if !a.canStartDocumentTranslation() {
 		return
 	}
 	settings := a.translationConfig // Includes key only in memory; never log this value.
@@ -204,6 +216,8 @@ func (a *application) requestTranslation() {
 		return
 	}
 	cancelTranslation(d)
+	d.translation.confirming = true
+	a.redraw()
 	serial := d.translation.serial
 	revision := translationRevision(d)
 	body := d.source
@@ -218,7 +232,12 @@ func (a *application) requestTranslation() {
 	go func() {
 		result, err := mygo.Dialog.Message(mygo.MessageOptions{Parent: win, Type: mygo.MessageWarning, Message: message, Buttons: []string{sendLabel, cancelLabel}, DefaultButton: 1, CancelButton: 1})
 		win.Update(func() {
-			if err != nil || result.Button != 0 || !a.translationCurrent(d, serial, revision) {
+			if d.translation.serial != serial {
+				return
+			}
+			d.translation.confirming = false
+			if err != nil || result.Button != 0 || a.doc != d || !a.canStartDocumentTranslation() || !a.translationCurrent(d, serial, revision) {
+				a.redraw()
 				return
 			}
 			ctx, cancel := context.WithCancel(context.Background())
@@ -307,7 +326,7 @@ func (a *application) syncTranslationMenu() {
 	d := a.doc
 	busy := d != nil && d.translation.busy
 	hasResult := d != nil && d.translation.text != "" && d.translation.revision == translationRevision(d) && !d.editing
-	for id, enabled := range map[string]bool{"translate": canTranslate(d) && !busy, "translation-cancel": busy} {
+	for id, enabled := range map[string]bool{"translate": a.canStartDocumentTranslation(), "translation-cancel": busy} {
 		if item := a.menu.ItemByID(id); item != nil && item.IsEnabled() != enabled {
 			item.SetEnabled(enabled)
 		}
